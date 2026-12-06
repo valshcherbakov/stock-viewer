@@ -1,0 +1,190 @@
+// Pure helpers shared by the API server. Kept free of network and process
+// state so they are easy to unit test.
+
+export const MAX_SYMBOLS = 30;
+const SYMBOL_RE = /^[A-Z][A-Z0-9.-]{0,9}$/;
+
+export function normalizeSymbol(raw) {
+  const s = String(raw ?? '').trim().toUpperCase();
+  return SYMBOL_RE.test(s) ? s : null;
+}
+
+/** Parse "aapl, msft" into unique valid symbols. Invalid entries are dropped. */
+export function parseSymbolList(raw) {
+  const out = [];
+  for (const part of String(raw ?? '').split(',')) {
+    const s = normalizeSymbol(part);
+    if (s && !out.includes(s)) out.push(s);
+  }
+  return out.slice(0, MAX_SYMBOLS);
+}
+
+// Chart ranges -> Twelve Data time_series parameters and how long to cache.
+export const RANGES = {
+  '1D': { interval: '5min', outputsize: 78, ttlMs: 5 * 60_000 },
+  '1W': { interval: '1h', outputsize: 40, ttlMs: 60 * 60_000 },
+  '1M': { interval: '1day', outputsize: 22, ttlMs: 6 * 60 * 60_000 },
+  '1Y': { interval: '1week', outputsize: 52, ttlMs: 12 * 60 * 60_000 },
+};
+
+/** Finnhub /quote -> our quote shape. Returns null for unknown symbols. */
+export function parseFinnhubQuote(symbol, q) {
+  if (!q || typeof q.c !== 'number' || (q.c === 0 && !q.t)) return null;
+  return {
+    symbol,
+    price: q.c,
+    change: q.d ?? q.c - q.pc,
+    changePercent: q.dp ?? (q.pc ? ((q.c - q.pc) / q.pc) * 100 : 0),
+    open: q.o,
+    high: q.h,
+    low: q.l,
+    prevClose: q.pc,
+    time: q.t ? q.t * 1000 : Date.now(),
+  };
+}
+
+/**
+ * Twelve Data /time_series -> points oldest-first. For intraday series it also
+ * sums the volume of the latest trading day.
+ */
+export function parseTwelveSeries(body) {
+  if (!body || body.status === 'error') {
+    const err = new Error(body?.message || 'Twelve Data returned an error');
+    err.status = body?.code === 429 ? 429 : body?.code === 404 || body?.code === 400 ? 404 : 502;
+    throw err;
+  }
+  const values = Array.isArray(body.values) ? [...body.values].reverse() : [];
+  const points = values
+    .map((v) => ({ t: v.datetime, c: Number(v.close), v: Number(v.volume) || 0 }))
+    .filter((p) => Number.isFinite(p.c));
+  const lastDay = points.length ? points[points.length - 1].t.slice(0, 10) : null;
+  const dayVolume = points.filter((p) => p.t.slice(0, 10) === lastDay).reduce((sum, p) => sum + p.v, 0);
+  return { points: points.map(({ t, c }) => ({ t, c })), dayVolume };
+}
+
+/** Small TTL cache that also shares in-flight lookups for the same key. */
+export function createCache(now = () => Date.now()) {
+  const store = new Map();
+  return {
+    async get(key, ttlMs, load) {
+      const hit = store.get(key);
+      if (hit && (hit.pending || hit.expires > now())) return hit.pending ?? hit.value;
+      const pending = Promise.resolve().then(load);
+      store.set(key, { pending });
+      try {
+        const value = await pending;
+        store.set(key, { value, expires: now() + ttlMs });
+        return value;
+      } catch (err) {
+        store.delete(key);
+        throw err;
+      }
+    },
+  };
+}
+
+/**
+ * Keeps calls under a per-minute limit (and an optional daily cap) by waiting
+ * for a free slot instead of failing.
+ */
+export function createRateLimiter({ perMinute, perDay = Infinity, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const recent = [];
+  let day = new Date(now()).toISOString().slice(0, 10);
+  let usedToday = 0;
+  let chain = Promise.resolve();
+
+  async function slot() {
+    const today = new Date(now()).toISOString().slice(0, 10);
+    if (today !== day) { day = today; usedToday = 0; }
+    if (usedToday >= perDay) {
+      const err = new Error('Daily API limit reached. Charts will be back tomorrow.');
+      err.status = 429;
+      throw err;
+    }
+    for (;;) {
+      while (recent.length && now() - recent[0] >= 60_000) recent.shift();
+      if (recent.length < perMinute) break;
+      await sleep(60_000 - (now() - recent[0]) + 50);
+    }
+    recent.push(now());
+    usedToday += 1;
+  }
+
+  return {
+    run(fn) {
+      const turn = chain.then(slot);
+      chain = turn.catch(() => {});
+      return turn.then(fn);
+    },
+    get usedToday() { return usedToday; },
+  };
+}
+
+// ---------- Sample data, used when an API key is missing ----------
+
+export const SAMPLE_NAMES = {
+  AAPL: 'Apple Inc', MSFT: 'Microsoft Corp', NVDA: 'NVIDIA Corp', TSLA: 'Tesla Inc', AMZN: 'Amazon.com Inc',
+  GOOGL: 'Alphabet Inc', META: 'Meta Platforms Inc', SPY: 'SPDR S&P 500 ETF Trust', QQQ: 'Invesco QQQ Trust',
+};
+
+function seed(s) {
+  let h = 7;
+  for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 100003;
+  return h;
+}
+
+function walk(key, n) {
+  let x = seed(key);
+  let v = 100;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    x = (x * 9301 + 49297) % 233280;
+    v += (x / 233280 - 0.48) * 1.5;
+    out.push(v);
+  }
+  return out;
+}
+
+function basePrice(symbol) {
+  const s = seed(symbol);
+  return 40 + (s % 460) + (s % 97) / 100;
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+export function sampleQuote(symbol, nowMs = Date.now()) {
+  const prevClose = round2(basePrice(symbol));
+  const day = walk(symbol + ':1D', 78);
+  const minute = Math.floor(nowMs / 60_000);
+  const jitter = ((seed(symbol + minute) % 100) - 50) / 10000;
+  const price = round2(prevClose * (day[day.length - 1] / 100 + jitter));
+  return {
+    symbol,
+    name: SAMPLE_NAMES[symbol] ?? `${symbol} (sample)`,
+    price,
+    change: round2(price - prevClose),
+    changePercent: round2(((price - prevClose) / prevClose) * 100),
+    open: round2(prevClose * (day[0] / 100)),
+    high: round2(prevClose * (Math.max(...day, price / prevClose * 100) / 100)),
+    low: round2(prevClose * (Math.min(...day, price / prevClose * 100) / 100)),
+    prevClose,
+    time: nowMs,
+  };
+}
+
+export function sampleHistory(symbol, range, nowMs = Date.now()) {
+  const cfg = RANGES[range];
+  const prevClose = basePrice(symbol);
+  const values = walk(`${symbol}:${range}`, cfg.outputsize);
+  const stepMs = { '1D': 5 * 60_000, '1W': 3_600_000, '1M': 86_400_000, '1Y': 7 * 86_400_000 }[range];
+  const points = values.map((v, i) => ({
+    t: new Date(nowMs - (values.length - 1 - i) * stepMs).toISOString().slice(0, 19).replace('T', ' '),
+    c: round2(prevClose * (v / 100)),
+  }));
+  return { points, dayVolume: range === '1D' ? (seed(symbol) % 80 + 5) * 1_130_000 : 0 };
+}
+
+export function sampleDetails(symbol) {
+  const p = basePrice(symbol);
+  return { symbol, name: SAMPLE_NAMES[symbol] ?? `${symbol} (sample)`, week52High: round2(p * 1.31), week52Low: round2(p * 0.72) };
+}
