@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(npm install)",
+      "Bash(npm ci)",
+      "Bash(npm test)",
+      "Bash(npm test *)",
+      "Bash(npm run build)",
+      "Bash(npm run dev)",
+      "Bash(npx vitest *)",
+      "Bash(npx vercel build *)",
+      "Bash(npx vercel deploy)",
+      "Bash(npx vercel env ls *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git checkout -b *)",
+      "Bash(git switch *)"
+    ],
+    "ask": [
+      "Bash(npx vercel deploy --prod*)",
+      "Bash(npx vercel --prod*)",
+      "Bash(vercel --prod*)",
+      "Bash(vercel deploy --prod*)",
+      "Bash(npx vercel env add *)",
+      "Bash(npx vercel env rm *)",
+      "Bash(git push *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.*.local)",
+      "Read(./.vercel/**)",
+      "Edit(./.env)",
+      "Edit(./.env.local)",
+      "Bash(cat .env*)",
+      "Bash(npx vercel env pull*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -d node_modules ] || npm ci --no-audit --no-fund >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}

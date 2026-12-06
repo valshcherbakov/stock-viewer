@@ -70,6 +70,12 @@ describe('createRateLimiter', () => {
     expect(t).toBeGreaterThanOrEqual(60_000);
   });
 
+  it('fails fast when the wait would exceed maxWaitMs', async () => {
+    const limiter = createRateLimiter({ perMinute: 1, maxWaitMs: 1000, now: () => 0, sleep: async () => {} });
+    await limiter.run(() => 1);
+    await expect(limiter.run(() => 2)).rejects.toThrow('Rate limit');
+  });
+
   it('stops at the daily cap', async () => {
     const limiter = createRateLimiter({ perMinute: 100, perDay: 1, now: () => 0 });
     await limiter.run(() => 1);

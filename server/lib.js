@@ -85,9 +85,9 @@ export function createCache(now = () => Date.now()) {
 
 /**
  * Keeps calls under a per-minute limit (and an optional daily cap) by waiting
- * for a free slot instead of failing.
+ * for a free slot. Fails with status 429 instead if the wait would exceed maxWaitMs.
  */
-export function createRateLimiter({ perMinute, perDay = Infinity, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function createRateLimiter({ perMinute, perDay = Infinity, maxWaitMs = Infinity, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const recent = [];
   let day = new Date(now()).toISOString().slice(0, 10);
   let usedToday = 0;
@@ -104,7 +104,13 @@ export function createRateLimiter({ perMinute, perDay = Infinity, now = () => Da
     for (;;) {
       while (recent.length && now() - recent[0] >= 60_000) recent.shift();
       if (recent.length < perMinute) break;
-      await sleep(60_000 - (now() - recent[0]) + 50);
+      const wait = 60_000 - (now() - recent[0]) + 50;
+      if (wait > maxWaitMs) {
+        const err = new Error('Rate limit reached, try again in a minute');
+        err.status = 429;
+        throw err;
+      }
+      await sleep(wait);
     }
     recent.push(now());
     usedToday += 1;

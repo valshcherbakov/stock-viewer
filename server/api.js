@@ -1,0 +1,136 @@
+// Market data API, written as a web-standard handler so the same code runs in
+// the local Node server (server/index.js) and as a Vercel Function (api/index.js).
+//   GET /api/status                 which data sources are live
+//   GET /api/quotes?symbols=A,B     latest quotes (Finnhub)
+//   GET /api/details?symbol=A       company name and 52-week range (Finnhub)
+//   GET /api/history?symbol=A&range=1D|1W|1M|1Y   price history (Twelve Data)
+// API keys come from FINNHUB_API_KEY and TWELVE_DATA_API_KEY and never reach the browser.
+
+import {
+  RANGES, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
+  parseTwelveSeries, sampleDetails, sampleHistory, sampleQuote,
+} from './lib.js';
+
+const keys = () => ({
+  finnhub: process.env.FINNHUB_API_KEY?.trim() || '',
+  twelve: process.env.TWELVE_DATA_API_KEY?.trim() || '',
+});
+
+// Caches and limiters live per process (per warm instance on Vercel).
+const cache = createCache();
+// Free tiers: Finnhub ~60 calls/min; Twelve Data 8 calls/min and 800/day.
+// maxWaitMs keeps a request from queueing longer than a serverless function should run.
+const finnhubLimit = createRateLimiter({ perMinute: 55, maxWaitMs: 20_000 });
+const twelveLimit = createRateLimiter({ perMinute: 8, perDay: 790, maxWaitMs: 20_000 });
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+async function getJson(url, label) {
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (res.status === 429) throw new HttpError(429, `${label} rate limit reached, try again in a minute`);
+  if (res.status === 401 || res.status === 403) throw new HttpError(502, `${label} rejected the API key or this data needs a paid plan`);
+  if (!res.ok) throw new HttpError(502, `${label} returned HTTP ${res.status}`);
+  return res.json();
+}
+
+function finnhub(path, params) {
+  const qs = new URLSearchParams({ ...params, token: keys().finnhub });
+  return finnhubLimit.run(() => getJson(`https://finnhub.io/api/v1/${path}?${qs}`, 'Finnhub'));
+}
+
+async function companyName(symbol) {
+  return cache.get(`name:${symbol}`, 24 * 3_600_000, async () => {
+    const p = await finnhub('stock/profile2', { symbol });
+    return p?.name || symbol;
+  });
+}
+
+async function quote(symbol) {
+  if (!keys().finnhub) return sampleQuote(symbol);
+  return cache.get(`quote:${symbol}`, 30_000, async () => {
+    const q = parseFinnhubQuote(symbol, await finnhub('quote', { symbol }));
+    if (!q) throw new HttpError(404, `No quote found for ${symbol}`);
+    const name = await companyName(symbol).catch(() => symbol);
+    return { ...q, name };
+  });
+}
+
+async function details(symbol) {
+  if (!keys().finnhub) return sampleDetails(symbol);
+  return cache.get(`details:${symbol}`, 12 * 3_600_000, async () => {
+    const [name, m] = await Promise.all([
+      companyName(symbol).catch(() => symbol),
+      finnhub('stock/metric', { symbol, metric: 'all' }).catch(() => null),
+    ]);
+    return { symbol, name, week52High: m?.metric?.['52WeekHigh'] ?? null, week52Low: m?.metric?.['52WeekLow'] ?? null };
+  });
+}
+
+async function history(symbol, range) {
+  const key = keys().twelve;
+  if (!key) return sampleHistory(symbol, range);
+  const cfg = RANGES[range];
+  return cache.get(`history:${symbol}:${range}`, cfg.ttlMs, async () => {
+    const qs = new URLSearchParams({ symbol, interval: cfg.interval, outputsize: String(cfg.outputsize), apikey: key });
+    const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/time_series?${qs}`, 'Twelve Data'));
+    return parseTwelveSeries(body);
+  });
+}
+
+const json = (status, body) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+
+/** The route name: "quotes" from /api/quotes, or from ?route=quotes (Vercel rewrite). */
+function routeOf(url) {
+  const fromPath = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
+  return fromPath || url.searchParams.get('route') || '';
+}
+
+async function route(url) {
+  const { finnhub: fk, twelve: tk } = keys();
+  switch (routeOf(url)) {
+    case 'status':
+      return json(200, { quotes: fk ? 'finnhub' : 'sample', history: tk ? 'twelvedata' : 'sample' });
+    case 'quotes': {
+      const symbols = parseSymbolList(url.searchParams.get('symbols'));
+      if (!symbols.length) throw new HttpError(400, 'Pass ?symbols=AAPL,MSFT');
+      const results = await Promise.allSettled(symbols.map(quote));
+      const quotes = [];
+      const errors = {};
+      results.forEach((r, i) => {
+        if (r.status === 'fulfilled') quotes.push(r.value);
+        else errors[symbols[i]] = r.reason?.message || 'Lookup failed';
+      });
+      return json(200, { quotes, errors, source: fk ? 'finnhub' : 'sample' });
+    }
+    case 'details': {
+      const symbol = normalizeSymbol(url.searchParams.get('symbol'));
+      if (!symbol) throw new HttpError(400, 'Pass a valid ?symbol=');
+      return json(200, await details(symbol));
+    }
+    case 'history': {
+      const symbol = normalizeSymbol(url.searchParams.get('symbol'));
+      const range = url.searchParams.get('range') || '1D';
+      if (!symbol || !RANGES[range]) throw new HttpError(400, 'Pass ?symbol= and range=1D|1W|1M|1Y');
+      const h = await history(symbol, range);
+      return json(200, { symbol, range, ...h, source: tk ? 'twelvedata' : 'sample' });
+    }
+    default:
+      throw new HttpError(404, 'Not found');
+  }
+}
+
+/** Web-standard request handler for every /api/* route. */
+export async function handleApiRequest(request) {
+  if (request.method !== 'GET') return json(405, { error: 'Method not allowed' });
+  try {
+    return await route(new URL(request.url));
+  } catch (err) {
+    return json(err.status || 500, { error: err.message || 'Server error' });
+  }
+}
