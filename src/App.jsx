@@ -3,16 +3,19 @@ import { fetchQuotes, fetchStatus } from './api.js';
 import { time } from './format.js';
 import { useFetch } from './useFetch.js';
 import { useWatchlist } from './useWatchlist.js';
+import { useTheme } from './useTheme.js';
 import AddTicker from './components/AddTicker.jsx';
 import WatchlistTable from './components/WatchlistTable.jsx';
 import DetailPanel from './components/DetailPanel.jsx';
 import ConnectionPills from './components/ConnectionPills.jsx';
+import ThemeToggle from './components/ThemeToggle.jsx';
 
 const QUOTE_REFRESH_MS = 60_000;
 const STATUS_REFRESH_MS = 5 * 60_000;
 
 export default function App() {
   const list = useWatchlist();
+  const theme = useTheme();
   const [range, setRange] = useState('1D');
   const status = useFetch('status', fetchStatus, STATUS_REFRESH_MS);
   const quotes = useFetch(list.symbols.length ? list.symbols.join(',') : null, () => fetchQuotes(list.symbols), QUOTE_REFRESH_MS);
@@ -21,6 +24,13 @@ export default function App() {
   const errors = quotes.data?.errors ?? {};
   const selectedQuote = list.selected ? bySymbol[list.selected] : null;
   const usingSample = status.data && (status.data.quotes === 'sample' || status.data.history === 'sample');
+  // On narrow screens the detail panel sits under the list, so bring it into view.
+  const selectStock = (symbol) => {
+    list.select(symbol);
+    if (window.matchMedia('(max-width: 900px)').matches) {
+      requestAnimationFrame(() => document.getElementById('detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    }
+  };
   const updatedAt = quotes.data?.quotes?.length ? Math.max(...quotes.data.quotes.map((q) => q.time)) : null;
 
   return (
@@ -28,7 +38,10 @@ export default function App() {
       <div className="container">
         <header className="header">
           <div className="title">
-            <h1>My watchlist</h1>
+            <div className="title-row">
+              <h1>My watchlist</h1>
+              <ThemeToggle theme={theme.theme} onToggle={theme.toggle} />
+            </div>
             <ConnectionPills providers={status.data?.providers} unreachable={Boolean(status.error) && !status.data} />
             <p className="muted">
               Refreshes every 60 s
@@ -60,7 +73,7 @@ export default function App() {
             errors={errors}
             loading={quotes.loading && !quotes.data}
             selected={list.selected}
-            onSelect={list.select}
+            onSelect={selectStock}
             onRemove={list.remove}
           />
           {list.selected && (

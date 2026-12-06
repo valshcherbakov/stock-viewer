@@ -22,7 +22,8 @@ server/index.js       local Node server (dev + `npm start`); not used on Vercel
 src/App.jsx           page layout, quote polling (60 s)
 src/components/       AddTicker, WatchlistTable (rows fetch their 1D sparkline), DetailPanel
 src/useFetch.js       fetch + interval refresh + retry after errors
-src/useWatchlist.js   watchlist and selection, saved in localStorage
+src/useWatchlist.js   watchlist and selection, saved in localStorage and the ?list= URL param
+src/useTheme.js       light/dark theme (data-theme on <html>), saved in localStorage
 src/styles.css        design tokens (CSS variables) and all styles
 ```
 
@@ -32,7 +33,7 @@ API routes: `status` (also runs cached live connection checks for the header pil
 
 - Quotes, names and 52-week range: **Finnhub** (`FINNHUB_API_KEY`). Free tier ~60 calls/min; candles/history are NOT free.
 - History for charts, sparklines and volume: **Twelve Data** (`TWELVE_DATA_API_KEY`). Free tier 8 calls/min, 800/day, personal use only.
-- Every outbound call goes through the cache and the rate limiter in `server/api.js`. Never call a provider from the browser, and never add a call that runs per render or per second.
+- Every outbound call goes through the cache and the rate limiter in `server/api.js`. Successful `quotes`, `details` and `history` responses also carry `s-maxage` so Vercel's CDN shares them across function instances. Never call a provider from the browser, and never add a call that runs per render or per second.
 - With a key missing, that source falls back to deterministic sample data. Keep the app fully usable with no keys (tests rely on it).
 - Before adding a new endpoint or provider, estimate calls per minute/day for a 20-symbol watchlist and keep it inside the free tiers.
 
@@ -47,7 +48,8 @@ Match the design in the [mockup](https://claude.ai/artifact/Xr4Y3HH5ShxecnkF8jB4
 
 - Up/down is never shown by color alone: keep the ▲/▼ and +/− signs.
 - Click targets at least 44 px; real `<button>`/`<label>` elements; `aria-label` on icon-only buttons.
-- Must work at 390 px wide without sideways page scroll (the table scrolls inside its card).
+- Must work at 390 px wide without sideways page scroll. Under 640 px the table turns into a list (CSS grid on each row, volume hidden).
+- Every colour is a CSS variable with a dark value under `:root[data-theme='dark']`; never hard-code a colour in a component.
 
 ## Deployment (Vercel)
 

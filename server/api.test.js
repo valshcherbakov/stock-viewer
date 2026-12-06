@@ -39,6 +39,15 @@ describe('API handler (sample data, no keys)', () => {
     }
   });
 
+  it('lets the CDN cache successful history but never errors', async () => {
+    const ok = await handleApiRequest(new Request('http://localhost/api/history?symbol=AAPL&range=1M'));
+    expect(ok.headers.get('Cache-Control')).toMatch(/s-maxage=21600/);
+    const bad = await handleApiRequest(new Request('http://localhost/api/history?symbol=AAPL&range=9Y'));
+    expect(bad.headers.get('Cache-Control')).toBe('no-store');
+    const status = await handleApiRequest(new Request('http://localhost/api/status'));
+    expect(status.headers.get('Cache-Control')).toBe('no-store');
+  });
+
   it('rejects bad input', async () => {
     expect((await get('/api/quotes?symbols=$$$')).status).toBe(400);
     expect((await get('/api/history?symbol=AAPL&range=5Y')).status).toBe(400);

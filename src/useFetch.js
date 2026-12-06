@@ -6,8 +6,10 @@ const RETRY_MS = 30_000;
  * Runs `load` when `key` changes and again every `refreshMs` (if given).
  * Keeps the last good data while a refresh is in flight, and retries a
  * failed load after RETRY_MS (e.g. when the server hit an API rate limit).
+ * With `keepPrevious: false`, data from the previous key is cleared when the
+ * key changes, so a new chart range never shows the old range's data.
  */
-export function useFetch(key, load, refreshMs) {
+export function useFetch(key, load, refreshMs, { keepPrevious = true } = {}) {
   const [state, setState] = useState({ data: null, error: null, loading: Boolean(key) });
 
   useEffect(() => {
@@ -17,7 +19,7 @@ export function useFetch(key, load, refreshMs) {
     }
     let alive = true;
     let retry = null;
-    setState((s) => ({ ...s, loading: true }));
+    setState((s) => (keepPrevious ? { ...s, loading: true } : { data: null, error: null, loading: true }));
     const run = () => {
       clearTimeout(retry);
       return load()
@@ -39,5 +41,5 @@ export function useFetch(key, load, refreshMs) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, refreshMs]);
 
-  return state;
+  return { ...state, retryInSec: RETRY_MS / 1000 };
 }

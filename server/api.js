@@ -68,6 +68,10 @@ async function details(symbol) {
   });
 }
 
+// Last time a Twelve Data call succeeded in this instance; lets the status check
+// skip its own paid /api_usage call when charts are already loading fine.
+let twelveLastOk = 0;
+
 async function history(symbol, range) {
   const key = keys().twelve;
   if (!key) return sampleHistory(symbol, range);
@@ -75,14 +79,17 @@ async function history(symbol, range) {
   return cache.get(`history:${symbol}:${range}`, cfg.ttlMs, async () => {
     const qs = new URLSearchParams({ symbol, interval: cfg.interval, outputsize: String(cfg.outputsize), apikey: key });
     const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/time_series?${qs}`, 'Twelve Data'));
-    return parseTwelveSeries(body);
+    const series = parseTwelveSeries(body);
+    twelveLastOk = Date.now();
+    return series;
   });
 }
 
 // ---------- Connection checks for the status pills ----------
 // Finnhub: one cached AAPL quote (counts against ~60/min only when the cache is cold).
 // Twelve Data: /api_usage, which costs 1 credit, so the result is cached for 10 minutes
-// (at most ~6 credits an hour per instance, out of 800 a day).
+// (at most ~6 credits an hour per instance, out of 800 a day), and skipped entirely
+// when a chart call succeeded in the last 10 minutes.
 const HEALTH_TTL = { finnhub: 5 * 60_000, twelvedata: 10 * 60_000 };
 
 function healthFromError(err) {
@@ -109,6 +116,9 @@ async function twelveHealth() {
   if (!key) return { configured: false, ok: false, message: 'No API key set, showing sample data' };
   return cache.get('health:twelvedata', HEALTH_TTL.twelvedata, async () => {
     const checkedAt = Date.now();
+    if (checkedAt - twelveLastOk < HEALTH_TTL.twelvedata) {
+      return { configured: true, ok: true, message: 'Connected', checkedAt };
+    }
     try {
       const qs = new URLSearchParams({ apikey: key });
       const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/api_usage?${qs}`, 'Twelve Data'));
@@ -129,10 +139,21 @@ async function twelveHealth() {
   });
 }
 
-const json = (status, body) =>
+/**
+ * JSON response. `cdnSeconds` lets Vercel's CDN share a successful answer across
+ * function instances and visitors, so repeated chart requests cost no API calls.
+ * Errors are never cached.
+ */
+const json = (status, body, cdnSeconds = 0) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control':
+        status === 200 && cdnSeconds > 0
+          ? `public, max-age=0, s-maxage=${cdnSeconds}, stale-while-revalidate=${cdnSeconds}`
+          : 'no-store',
+    },
   });
 
 /** The route name: "quotes" from /api/quotes, or from ?route=quotes (Vercel rewrite). */
@@ -162,19 +183,20 @@ async function route(url) {
         if (r.status === 'fulfilled') quotes.push(r.value);
         else errors[symbols[i]] = r.reason?.message || 'Lookup failed';
       });
-      return json(200, { quotes, errors, source: fk ? 'finnhub' : 'sample' });
+      // Only cache when every symbol worked, so a failed lookup is retried right away.
+      return json(200, { quotes, errors, source: fk ? 'finnhub' : 'sample' }, Object.keys(errors).length ? 0 : 30);
     }
     case 'details': {
       const symbol = normalizeSymbol(url.searchParams.get('symbol'));
       if (!symbol) throw new HttpError(400, 'Pass a valid ?symbol=');
-      return json(200, await details(symbol));
+      return json(200, await details(symbol), 3600);
     }
     case 'history': {
       const symbol = normalizeSymbol(url.searchParams.get('symbol'));
       const range = url.searchParams.get('range') || '1D';
       if (!symbol || !RANGES[range]) throw new HttpError(400, 'Pass ?symbol= and range=1D|1W|1M|1Y');
       const h = await history(symbol, range);
-      return json(200, { symbol, range, ...h, source: tk ? 'twelvedata' : 'sample' });
+      return json(200, { symbol, range, ...h, source: tk ? 'twelvedata' : 'sample' }, RANGES[range].ttlMs / 1000);
     }
     default:
       throw new HttpError(404, 'Not found');
