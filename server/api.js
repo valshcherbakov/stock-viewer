@@ -1,6 +1,6 @@
 // Market data API, written as a web-standard handler so the same code runs in
 // the local Node server (server/index.js) and as a Vercel Function (api/index.js).
-//   GET /api/status                 which data sources are live
+//   GET /api/status                 which data sources are set up, plus a live connection check
 //   GET /api/quotes?symbols=A,B     latest quotes (Finnhub)
 //   GET /api/details?symbol=A       company name and 52-week range (Finnhub)
 //   GET /api/history?symbol=A&range=1D|1W|1M|1Y   price history (Twelve Data)
@@ -79,6 +79,56 @@ async function history(symbol, range) {
   });
 }
 
+// ---------- Connection checks for the status pills ----------
+// Finnhub: one cached AAPL quote (counts against ~60/min only when the cache is cold).
+// Twelve Data: /api_usage, which costs 1 credit, so the result is cached for 10 minutes
+// (at most ~6 credits an hour per instance, out of 800 a day).
+const HEALTH_TTL = { finnhub: 5 * 60_000, twelvedata: 10 * 60_000 };
+
+function healthFromError(err) {
+  // A rate-limit answer still proves the key works.
+  if (err?.status === 429) return { ok: true, message: 'Connected (rate limit reached, retrying)' };
+  return { ok: false, message: err?.message || 'Connection failed' };
+}
+
+async function finnhubHealth() {
+  if (!keys().finnhub) return { configured: false, ok: false, message: 'No API key set, showing sample data' };
+  return cache.get('health:finnhub', HEALTH_TTL.finnhub, async () => {
+    const checkedAt = Date.now();
+    try {
+      await quote('AAPL');
+      return { configured: true, ok: true, message: 'Connected', checkedAt };
+    } catch (err) {
+      return { configured: true, ...healthFromError(err), checkedAt };
+    }
+  });
+}
+
+async function twelveHealth() {
+  const key = keys().twelve;
+  if (!key) return { configured: false, ok: false, message: 'No API key set, showing sample data' };
+  return cache.get('health:twelvedata', HEALTH_TTL.twelvedata, async () => {
+    const checkedAt = Date.now();
+    try {
+      const qs = new URLSearchParams({ apikey: key });
+      const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/api_usage?${qs}`, 'Twelve Data'));
+      if (body?.status === 'error') {
+        return { configured: true, ...healthFromError({ status: body.code === 429 ? 429 : 502, message: body.message }), checkedAt };
+      }
+      return {
+        configured: true,
+        ok: true,
+        message: 'Connected',
+        checkedAt,
+        dailyUsage: body?.daily_usage ?? null,
+        dailyLimit: body?.plan_daily_limit ?? null,
+      };
+    } catch (err) {
+      return { configured: true, ...healthFromError(err), checkedAt };
+    }
+  });
+}
+
 const json = (status, body) =>
   new Response(JSON.stringify(body), {
     status,
@@ -94,8 +144,14 @@ function routeOf(url) {
 async function route(url) {
   const { finnhub: fk, twelve: tk } = keys();
   switch (routeOf(url)) {
-    case 'status':
-      return json(200, { quotes: fk ? 'finnhub' : 'sample', history: tk ? 'twelvedata' : 'sample' });
+    case 'status': {
+      const [finnhubState, twelveState] = await Promise.all([finnhubHealth(), twelveHealth()]);
+      return json(200, {
+        quotes: fk ? 'finnhub' : 'sample',
+        history: tk ? 'twelvedata' : 'sample',
+        providers: { finnhub: finnhubState, twelvedata: twelveState },
+      });
+    }
     case 'quotes': {
       const symbols = parseSymbolList(url.searchParams.get('symbols'));
       if (!symbols.length) throw new HttpError(400, 'Pass ?symbols=AAPL,MSFT');
