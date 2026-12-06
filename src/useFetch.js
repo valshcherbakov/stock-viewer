@@ -1,0 +1,43 @@
+import { useEffect, useState } from 'react';
+
+const RETRY_MS = 30_000;
+
+/**
+ * Runs `load` when `key` changes and again every `refreshMs` (if given).
+ * Keeps the last good data while a refresh is in flight, and retries a
+ * failed load after RETRY_MS (e.g. when the server hit an API rate limit).
+ */
+export function useFetch(key, load, refreshMs) {
+  const [state, setState] = useState({ data: null, error: null, loading: Boolean(key) });
+
+  useEffect(() => {
+    if (!key) {
+      setState({ data: null, error: null, loading: false });
+      return undefined;
+    }
+    let alive = true;
+    let retry = null;
+    setState((s) => ({ ...s, loading: true }));
+    const run = () => {
+      clearTimeout(retry);
+      return load()
+        .then((data) => alive && setState({ data, error: null, loading: false }))
+        .catch((err) => {
+          if (!alive) return;
+          setState((s) => ({ ...s, error: err.message, loading: false }));
+          retry = setTimeout(run, RETRY_MS);
+        });
+    };
+    run();
+    const id = refreshMs ? setInterval(run, refreshMs) : null;
+    return () => {
+      alive = false;
+      clearTimeout(retry);
+      if (id) clearInterval(id);
+    };
+    // `load` is rebuilt each render; `key` captures everything it depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, refreshMs]);
+
+  return state;
+}
