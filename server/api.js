@@ -4,12 +4,13 @@
 //   GET /api/quotes?symbols=A,B     latest quotes (Finnhub)
 //   GET /api/details?symbol=A       company name and 52-week range (Finnhub)
 //   GET /api/history?symbol=A&range=1D|1W|1M|1Y   price history (Twelve Data)
+//   GET /api/advice?symbol=A       rule-based buy/hold/sell read (trend, RSI, 52-week range)
 //   GET|PUT /api/watchlist          synced watchlist for the X-Sync-Code header (Upstash Redis)
 // API keys come from FINNHUB_API_KEY and TWELVE_DATA_API_KEY and never reach the browser.
 
 import {
-  RANGES, normalizeSyncCode, parseSavedWatchlist, syncKey, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
-  parseTwelveSeries, sampleDetails, sampleHistory, sampleQuote,
+  ADVICE_SERIES, RANGES, computeSignals, normalizeSyncCode, parseSavedWatchlist, syncKey, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
+  parseTwelveSeries, sampleDaily, sampleDetails, sampleHistory, sampleQuote,
 } from './lib.js';
 
 const keys = () => ({
@@ -123,10 +124,19 @@ async function details(symbol) {
 let twelveLastOk = 0;
 
 async function history(symbol, range) {
+  if (!keys().twelve) return sampleHistory(symbol, range);
+  return twelveSeries(symbol, range, RANGES[range]);
+}
+
+// Daily closes for the adviser: 1 Twelve Data call per symbol per 6 hours.
+async function dailyHistory(symbol) {
+  if (!keys().twelve) return sampleDaily(symbol);
+  return twelveSeries(symbol, 'daily', ADVICE_SERIES);
+}
+
+async function twelveSeries(symbol, name, cfg) {
   const key = keys().twelve;
-  if (!key) return sampleHistory(symbol, range);
-  const cfg = RANGES[range];
-  return cache.get(`history:${symbol}:${range}`, cfg.ttlMs, async () => {
+  return cache.get(`history:${symbol}:${name}`, cfg.ttlMs, async () => {
     const qs = new URLSearchParams({ symbol, interval: cfg.interval, outputsize: String(cfg.outputsize), apikey: key });
     const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/time_series?${qs}`, 'Twelve Data'));
     const series = parseTwelveSeries(body);
@@ -248,6 +258,19 @@ async function route(url) {
       if (!symbol || !RANGES[range]) throw new HttpError(400, 'Pass ?symbol= and range=1D|1W|1M|1Y');
       const h = await history(symbol, range);
       return json(200, { symbol, range, ...h, source: tk ? 'twelvedata' : 'sample' }, RANGES[range].ttlMs / 1000);
+    }
+    case 'advice': {
+      const symbol = normalizeSymbol(url.searchParams.get('symbol'));
+      if (!symbol) throw new HttpError(400, 'Pass a valid ?symbol=');
+      const [q, d, series] = await Promise.all([
+        quote(symbol).catch(() => null),
+        details(symbol).catch(() => null),
+        dailyHistory(symbol),
+      ]);
+      const closes = series.points.map((pt) => pt.c);
+      if (!closes.length) throw new HttpError(404, `No daily history for ${symbol}`);
+      const signals = computeSignals({ closes, price: q?.price, week52High: d?.week52High ?? null, week52Low: d?.week52Low ?? null });
+      return json(200, { symbol, name: d?.name ?? q?.name ?? symbol, ...signals, asOf: Date.now(), source: tk ? 'twelvedata' : 'sample' }, 1800);
     }
     default:
       throw new HttpError(404, 'Not found');

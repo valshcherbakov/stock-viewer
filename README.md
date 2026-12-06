@@ -9,6 +9,7 @@ Design mockup: [Stock watchlist UI design](https://claude.ai/artifact/Xr4Y3HH5Sh
 - Add any US ticker (e.g. `GOOGL`, `BRK.B`) and remove it with ×. Your list is saved in the browser.
 - Watchlist table: price, change (▲/▼ and %), today's sparkline, volume.
 - Detail panel: big price, 1D / 1W / 1M / 1Y chart, open, previous close, day high/low, 52-week high/low.
+- **Financial adviser** button in the detail panel: a free, rule-based read (Leaning buy / Hold / Leaning sell) from the 50- and 200-day averages, 14-day RSI and 52-week range, with a note on when to enter. It is an automatic reading of chart signals, not financial advice.
 - Prices refresh every 60 seconds.
 - Runs with **sample data** out of the box; add free API keys to get real data.
 

@@ -24,11 +24,12 @@ src/components/       AddTicker, WatchlistTable (rows fetch their 1D sparkline),
 src/useFetch.js       fetch + interval refresh + retry after errors
 src/useWatchlist.js   watchlist and selection, saved in localStorage and the ?list= URL param, synced via /api/watchlist when a sync code is set (newest updatedAt wins)
 src/components/SyncPanel.jsx  create / enter / turn off a sync code
+src/components/AdviserPanel.jsx  "Financial adviser" button: rule-based buy / hold / sell read from /api/advice
 src/useTheme.js       light/dark theme (data-theme on <html>), saved in localStorage
 src/styles.css        design tokens (CSS variables) and all styles
 ```
 
-API routes: `watchlist` (GET/PUT with an `X-Sync-Code` header; stores the list in Upstash Redis under a SHA-256 of the code; 501 when no Redis env vars), `status` (also runs cached live connection checks for the header pills; the Twelve Data check costs 1 credit per 10 min), `quotes?symbols=A,B`, `details?symbol=A`, `history?symbol=A&range=1D|1W|1M|1Y`. Keep `server/api.js` web-standard so it runs in both the local server and Vercel; add routes there, not in `api/`.
+API routes: `watchlist` (GET/PUT with an `X-Sync-Code` header; stores the list in Upstash Redis under a SHA-256 of the code; 501 when no Redis env vars), `status` (also runs cached live connection checks for the header pills; the Twelve Data check costs 1 credit per 10 min), `quotes?symbols=A,B`, `details?symbol=A`, `history?symbol=A&range=1D|1W|1M|1Y`, `advice?symbol=A` (rule-based signals from `computeSignals` in `server/lib.js`: 50/200-day averages, 14-day RSI, 52-week position; 1 Twelve Data call per symbol per 6 h, CDN 30 min). The adviser is free and rule-based by the user's choice; don't add a paid AI provider without asking. Keep `server/api.js` web-standard so it runs in both the local server and Vercel; add routes there, not in `api/`.
 
 ## Market data rules
 

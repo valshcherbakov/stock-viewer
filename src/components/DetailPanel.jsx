@@ -1,6 +1,7 @@
 import { fetchDetails, fetchHistory } from '../api.js';
 import { percent, price, signed, toPoints } from '../format.js';
 import { useFetch } from '../useFetch.js';
+import AdviserPanel from './AdviserPanel.jsx';
 
 const RANGES = ['1D', '1W', '1M', '1Y'];
 const RANGE_NAMES = { '1D': 'the last day', '1W': 'the last week', '1M': 'the last month', '1Y': 'the last year' };
@@ -88,6 +89,7 @@ export default function DetailPanel({ symbol, quote, error, range, onRange }) {
           </div>
         ))}
       </dl>
+      <AdviserPanel symbol={symbol} />
     </aside>
   );
 }
