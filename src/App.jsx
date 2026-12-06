@@ -6,15 +6,15 @@ import { useWatchlist } from './useWatchlist.js';
 import AddTicker from './components/AddTicker.jsx';
 import WatchlistTable from './components/WatchlistTable.jsx';
 import DetailPanel from './components/DetailPanel.jsx';
+import ConnectionPills from './components/ConnectionPills.jsx';
 
 const QUOTE_REFRESH_MS = 60_000;
-
-const SOURCE_NAMES = { finnhub: 'Finnhub', twelvedata: 'Twelve Data', sample: 'sample data' };
+const STATUS_REFRESH_MS = 5 * 60_000;
 
 export default function App() {
   const list = useWatchlist();
   const [range, setRange] = useState('1D');
-  const status = useFetch('status', fetchStatus);
+  const status = useFetch('status', fetchStatus, STATUS_REFRESH_MS);
   const quotes = useFetch(list.symbols.length ? list.symbols.join(',') : null, () => fetchQuotes(list.symbols), QUOTE_REFRESH_MS);
 
   const bySymbol = Object.fromEntries((quotes.data?.quotes ?? []).map((q) => [q.symbol, q]));
@@ -29,11 +29,9 @@ export default function App() {
         <header className="header">
           <div className="title">
             <h1>My watchlist</h1>
+            <ConnectionPills providers={status.data?.providers} unreachable={Boolean(status.error) && !status.data} />
             <p className="muted">
-              {status.data
-                ? `Quotes via ${SOURCE_NAMES[status.data.quotes]}, history via ${SOURCE_NAMES[status.data.history]}`
-                : 'Connecting to the data server…'}
-              {' · Refreshes every 60 s'}
+              Refreshes every 60 s
               {updatedAt ? ` · Last price ${time(updatedAt)}` : ''}
             </p>
           </div>
@@ -42,8 +40,8 @@ export default function App() {
 
         {usingSample && (
           <p className="notice" role="status">
-            Showing sample prices. Add your free API keys to <code>.env</code> (see README) and restart to see real
-            market data.
+            Showing sample prices. To see real market data, add your API keys in Vercel (Settings → Environment
+            Variables, then redeploy), or in <code>.env</code> when running locally.
           </p>
         )}
         {status.error && (

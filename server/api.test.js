@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleApiRequest } from './api.js';
 
 const get = async (path) => {
@@ -12,8 +12,15 @@ describe('API handler (sample data, no keys)', () => {
     delete process.env.TWELVE_DATA_API_KEY;
   });
 
-  it('reports sample sources', async () => {
-    expect(await get('/api/status')).toEqual({ status: 200, body: { quotes: 'sample', history: 'sample' } });
+  it('reports sample sources and not-connected providers', async () => {
+    const { status, body } = await get('/api/status');
+    expect(status).toBe(200);
+    expect(body.quotes).toBe('sample');
+    expect(body.history).toBe('sample');
+    for (const p of ['finnhub', 'twelvedata']) {
+      expect(body.providers[p]).toMatchObject({ configured: false, ok: false });
+      expect(body.providers[p].message).toMatch(/No API key/);
+    }
   });
 
   it('routes by path (local server) and by ?route= (Vercel rewrite)', async () => {
@@ -38,5 +45,39 @@ describe('API handler (sample data, no keys)', () => {
     expect((await get('/api/nope')).status).toBe(404);
     const post = await handleApiRequest(new Request('http://localhost/api/status', { method: 'POST' }));
     expect(post.status).toBe(405);
+  });
+});
+
+describe('API handler connection checks (keys set, providers mocked)', () => {
+  const realFetch = globalThis.fetch;
+  let calls;
+
+  beforeEach(() => {
+    calls = [];
+    process.env.FINNHUB_API_KEY = 'test-finnhub';
+    process.env.TWELVE_DATA_API_KEY = 'test-twelve';
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.FINNHUB_API_KEY;
+    delete process.env.TWELVE_DATA_API_KEY;
+  });
+
+  it('shows green for working keys and red for a rejected key', async () => {
+    globalThis.fetch = vi.fn(async (url) => {
+      calls.push(String(url));
+      if (String(url).includes('finnhub.io')) {
+        if (String(url).includes('/quote')) return Response.json({ c: 10, d: 1, dp: 10, h: 11, l: 9, o: 9, pc: 9, t: 1 });
+        return Response.json({ name: 'Apple Inc' });
+      }
+      // Twelve Data reports a bad key in a 200 response.
+      return Response.json({ code: 401, status: 'error', message: '**apikey** parameter is incorrect' });
+    });
+    const { body } = await get('/api/status');
+    expect(body.providers.finnhub).toMatchObject({ configured: true, ok: true, message: 'Connected' });
+    expect(body.providers.twelvedata).toMatchObject({ configured: true, ok: false });
+    expect(body.providers.twelvedata.message).toMatch(/apikey/);
+    expect(calls.some((u) => u.includes('api_usage'))).toBe(true);
   });
 });

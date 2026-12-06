@@ -26,7 +26,7 @@ src/useWatchlist.js   watchlist and selection, saved in localStorage
 src/styles.css        design tokens (CSS variables) and all styles
 ```
 
-API routes: `status`, `quotes?symbols=A,B`, `details?symbol=A`, `history?symbol=A&range=1D|1W|1M|1Y`. Keep `server/api.js` web-standard so it runs in both the local server and Vercel; add routes there, not in `api/`.
+API routes: `status` (also runs cached live connection checks for the header pills; the Twelve Data check costs 1 credit per 10 min), `quotes?symbols=A,B`, `details?symbol=A`, `history?symbol=A&range=1D|1W|1M|1Y`. Keep `server/api.js` web-standard so it runs in both the local server and Vercel; add routes there, not in `api/`.
 
 ## Market data rules
 

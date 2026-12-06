@@ -103,3 +103,12 @@ td { padding: 10px 8px; border-top: 1px solid var(--line); vertical-align: middl
   .field input { width: 100%; }
   .add, .field { flex: 1 1 100%; }
 }
+
+/* Connection pills */
+.pills { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 12px; border: 1px solid; cursor: default; }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.pill-name { font-weight: 600; color: var(--text); }
+.pill-ok { background: #ecfdf3; border-color: #abefc6; color: var(--up); }
+.pill-bad { background: #fef3f2; border-color: #fecdca; color: var(--down); }
+.pill-pending { background: var(--line); border-color: var(--border); color: var(--muted); }
