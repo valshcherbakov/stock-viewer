@@ -19,6 +19,32 @@ export function parseSymbolList(raw) {
   return out.slice(0, MAX_SYMBOLS);
 }
 
+// ---------- Watchlist sync codes ----------
+// A sync code is a private random code (16 characters from a 32-letter alphabet,
+// about 80 bits) shared between a user's devices. Only its SHA-256 hash is stored.
+export const SYNC_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** "abcd-efgh-…" -> "ABCDEFGH…", or null when it isn't a valid code. */
+export function normalizeSyncCode(raw) {
+  const s = String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (s.length < 16 || s.length > 64) return null;
+  for (const ch of s) if (!SYNC_ALPHABET.includes(ch)) return null;
+  return s;
+}
+
+export async function syncKey(code) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`stock-viewer:${code}`)));
+  return `watchlist:${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Validate a saved watchlist body: { symbols: [...], updatedAt: ms }. */
+export function parseSavedWatchlist(body) {
+  if (!body || !Array.isArray(body.symbols)) return null;
+  const symbols = parseSymbolList(body.symbols.join(','));
+  const updatedAt = Number(body.updatedAt);
+  return { symbols, updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now() };
+}
+
 // Chart ranges -> Twelve Data time_series parameters and how long to cache.
 export const RANGES = {
   '1D': { interval: '5min', outputsize: 78, ttlMs: 5 * 60_000 },

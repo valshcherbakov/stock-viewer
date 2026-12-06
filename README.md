@@ -52,6 +52,17 @@ Manual deploys from your machine: `npx vercel link` once, then `npx vercel deplo
 
 On Vercel the API runs as one serverless function (`api/index.js`) using the same handler as the local server. Its cache and rate limiter are per function instance, so the free-tier limits are best-effort there.
 
+## Sync your list across devices
+
+The **Sync** button (cloud icon) keeps the same watchlist on your phone and computer.
+
+One-time setup in Vercel:
+1. Open the project → **Storage** → **Create Database** (or **Browse Marketplace**) → choose **Upstash** → **Redis**, free plan.
+2. Connect it to the stock-viewer project for all environments. Vercel adds `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+3. Redeploy.
+
+Then in the app: on your first device tap **Sync → Create sync code**; on each other device tap **Sync → Already have a code?** and enter it. The server stores only a hash of the code, and each list uses a few hundred Redis commands a day out of the free plan's 500K a month.
+
 ## Claude Code
 
 This repo is set up for [Claude Code](https://code.claude.com):

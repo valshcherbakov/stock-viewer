@@ -9,6 +9,7 @@ import WatchlistTable from './components/WatchlistTable.jsx';
 import DetailPanel from './components/DetailPanel.jsx';
 import ConnectionPills from './components/ConnectionPills.jsx';
 import ThemeToggle from './components/ThemeToggle.jsx';
+import SyncPanel, { SyncButton } from './components/SyncPanel.jsx';
 
 const QUOTE_REFRESH_MS = 60_000;
 const STATUS_REFRESH_MS = 5 * 60_000;
@@ -17,6 +18,7 @@ export default function App() {
   const list = useWatchlist();
   const theme = useTheme();
   const [range, setRange] = useState('1D');
+  const [syncOpen, setSyncOpen] = useState(false);
   const status = useFetch('status', fetchStatus, STATUS_REFRESH_MS);
   const quotes = useFetch(list.symbols.length ? list.symbols.join(',') : null, () => fetchQuotes(list.symbols), QUOTE_REFRESH_MS);
 
@@ -40,7 +42,10 @@ export default function App() {
           <div className="title">
             <div className="title-row">
               <h1>My watchlist</h1>
-              <ThemeToggle theme={theme.theme} onToggle={theme.toggle} />
+              <div className="header-buttons">
+                <SyncButton sync={list.sync} open={syncOpen} onToggle={() => setSyncOpen((o) => !o)} />
+                <ThemeToggle theme={theme.theme} onToggle={theme.toggle} />
+              </div>
             </div>
             <ConnectionPills providers={status.data?.providers} unreachable={Boolean(status.error) && !status.data} />
             <p className="muted">
@@ -50,6 +55,8 @@ export default function App() {
           </div>
           <AddTicker symbols={list.symbols} onAdd={list.add} />
         </header>
+
+        {syncOpen && <SyncPanel sync={list.sync} available={status.data?.sync} onClose={() => setSyncOpen(false)} />}
 
         {usingSample && (
           <p className="notice" role="status">

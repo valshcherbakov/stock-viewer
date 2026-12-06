@@ -115,6 +115,26 @@ p { margin: 0; }
 .primary { height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 15px; font-weight: 600; }
 .primary:hover { background: var(--accent-hover); }
 
+/* ---------- Sync ---------- */
+.header-buttons { display: flex; gap: 8px; }
+.sync-synced { color: var(--up); border-color: var(--up-border); }
+.sync-error { color: var(--down); border-color: var(--down-border); }
+.sync-panel { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
+.sync-head { display: flex; align-items: center; justify-content: space-between; margin: -4px -8px -4px 0; }
+.sync-panel h2 { font-size: 17px; }
+.sync-panel h3 { margin: 0; font-size: 14px; }
+.sync-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.sync-option { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
+.sync-option .field, .sync-option .field input { width: 100%; }
+.sync-option .field input { font-family: 'JetBrains Mono', ui-monospace, monospace; letter-spacing: 0.04em; }
+.sync-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sync-code { font-size: 20px; font-weight: 500; letter-spacing: 0.06em; padding: 8px 12px; border-radius: 8px; background: var(--subtle-bg); border: 1px solid var(--border); user-select: all; }
+.secondary { height: 44px; padding: 0 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font-weight: 600; }
+.secondary:hover { background: var(--hover-bg); }
+.link-button { align-self: flex-start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 600; text-decoration: underline; }
+.primary:disabled { opacity: 0.6; cursor: default; }
+:root[data-theme='dark'] .link-button { color: var(--accent-hover); }
+
 /* ---------- Connection pills ---------- */
 .pills { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 12px; border: 1px solid; cursor: default; }
@@ -189,6 +209,8 @@ td { padding: 10px 8px; border-top: 1px solid var(--line); vertical-align: middl
   .pills { gap: 6px; }
   .pill { padding: 0 8px; }
   .theme-toggle { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .sync-code { font-size: 17px; }
+  .sync-panel { padding: 14px 16px 16px; }
 
   .add { width: 100%; }
   .field { flex: 1 1 0; min-width: 0; }

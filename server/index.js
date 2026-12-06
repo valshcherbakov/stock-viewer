@@ -34,7 +34,10 @@ async function serveStatic(url, res) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
-  const response = await handleApiRequest(new Request(url, { method: req.method }));
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = chunks.length ? Buffer.concat(chunks) : undefined;
+  const response = await handleApiRequest(new Request(url, { method: req.method, headers: req.headers, body }));
   res.writeHead(response.status, Object.fromEntries(response.headers));
   res.end(await response.text());
 });
