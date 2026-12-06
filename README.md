@@ -4,6 +4,8 @@ Track equities and the stock market: a personal watchlist of the stocks you choo
 
 Design mockup: [Stock watchlist UI design](https://claude.ai/artifact/Xr4Y3HH5ShxecnkF8jB4T9)
 
+More documentation: [docs/](docs/README.md) (system overview with diagram, Vercel setup guide, design brief).
+
 ## Features
 
 - Add any US ticker (e.g. `GOOGL`, `BRK.B`) and remove it with ×. Your list is saved in the browser.
