@@ -3,6 +3,7 @@ import { percent, price, signed, toPoints } from '../format.js';
 import { useFetch } from '../useFetch.js';
 
 const RANGES = ['1D', '1W', '1M', '1Y'];
+const RANGE_NAMES = { '1D': 'the last day', '1W': 'the last week', '1M': 'the last month', '1Y': 'the last year' };
 
 function Chart({ points, up, label }) {
   if (!points || points.length < 2) return <div className="chart chart-empty">No chart data</div>;
@@ -17,10 +18,11 @@ function Chart({ points, up, label }) {
 
 export default function DetailPanel({ symbol, quote, error, range, onRange }) {
   const details = useFetch(symbol, () => fetchDetails(symbol));
-  const hist = useFetch(`${symbol}:${range}`, () => fetchHistory(symbol, range));
+  const hist = useFetch(`${symbol}:${range}`, () => fetchHistory(symbol, range), null, { keepPrevious: false });
   const up = (quote?.change ?? 0) >= 0;
   const pts = hist.data?.points;
   const rangeUp = pts?.length > 1 ? pts[pts.length - 1].c >= pts[0].c : up;
+  const rangePct = pts?.length > 1 ? ((pts[pts.length - 1].c - pts[0].c) / pts[0].c) * 100 : null;
 
   const stats = [
     ['Open', quote?.open],
@@ -32,7 +34,7 @@ export default function DetailPanel({ symbol, quote, error, range, onRange }) {
   ];
 
   return (
-    <aside className="card detail" aria-label={`${symbol} details`}>
+    <aside id="detail" className="card detail" aria-label={`${symbol} details`}>
       <div>
         <p className="muted small">{details.data?.name ?? quote?.name ?? ' '}</p>
         <h2>{symbol}</h2>
@@ -57,10 +59,26 @@ export default function DetailPanel({ symbol, quote, error, range, onRange }) {
           </button>
         ))}
       </div>
-      {hist.error && !pts ? (
-        <div className="chart chart-empty">{hist.error}</div>
+      {pts ? (
+        <>
+          <Chart points={pts} up={rangeUp} label={`${symbol} price, ${range} range`} />
+          {rangePct != null && (
+            <p className={`num small ${rangeUp ? 'up' : 'down'}`}>
+              {rangeUp ? '▲ ' : '▼ '}
+              {percent(rangePct)} over {RANGE_NAMES[range]}
+            </p>
+          )}
+        </>
+      ) : hist.error ? (
+        <div className="chart chart-empty" role="alert">
+          <span>
+            Couldn’t load the {range} chart: {hist.error}
+            <br />
+            Trying again in {hist.retryInSec} s.
+          </span>
+        </div>
       ) : (
-        <Chart points={pts} up={rangeUp} label={`${symbol} price, ${range} range`} />
+        <div className="chart chart-empty" role="status">Loading {range} chart…</div>
       )}
       <dl className="stats">
         {stats.map(([k, v]) => (
