@@ -4,10 +4,11 @@
 //   GET /api/quotes?symbols=A,B     latest quotes (Finnhub)
 //   GET /api/details?symbol=A       company name and 52-week range (Finnhub)
 //   GET /api/history?symbol=A&range=1D|1W|1M|1Y   price history (Twelve Data)
+//   GET|PUT /api/watchlist          synced watchlist for the X-Sync-Code header (Upstash Redis)
 // API keys come from FINNHUB_API_KEY and TWELVE_DATA_API_KEY and never reach the browser.
 
 import {
-  RANGES, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
+  RANGES, normalizeSyncCode, parseSavedWatchlist, syncKey, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
   parseTwelveSeries, sampleDetails, sampleHistory, sampleQuote,
 } from './lib.js';
 
@@ -15,6 +16,55 @@ const keys = () => ({
   finnhub: process.env.FINNHUB_API_KEY?.trim() || '',
   twelve: process.env.TWELVE_DATA_API_KEY?.trim() || '',
 });
+
+// Upstash Redis (Vercel Marketplace) for syncing the watchlist between devices.
+// The Vercel integration sets KV_REST_API_*; a manual setup uses UPSTASH_REDIS_REST_*.
+// SYNC_MEMORY_STORE=1 keeps lists in memory instead: local testing only.
+const redisConfig = () => {
+  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+  return url && token ? { url: url.replace(/\/$/, ''), token } : null;
+};
+const memoryStore = new Map();
+const syncAvailable = () => Boolean(redisConfig()) || process.env.SYNC_MEMORY_STORE === '1';
+
+async function redis(command) {
+  const cfg = redisConfig();
+  if (!cfg) {
+    const [op, key, value] = command;
+    if (op === 'GET') return memoryStore.get(key) ?? null;
+    memoryStore.set(key, value);
+    return 'OK';
+  }
+  const res = await fetch(cfg.url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.error) throw new HttpError(502, `Sync database error: ${body.error || `HTTP ${res.status}`}`);
+  return body.result;
+}
+
+const LIST_TTL_SECONDS = 400 * 24 * 3600; // a list unused for ~13 months is dropped
+
+async function watchlistRoute(request) {
+  if (!syncAvailable()) throw new HttpError(501, 'Sync is not set up: connect an Upstash Redis database in Vercel');
+  const code = normalizeSyncCode(request.headers.get('x-sync-code'));
+  if (!code) throw new HttpError(400, 'Missing or invalid sync code');
+  const key = await syncKey(code);
+  if (request.method === 'GET') {
+    const raw = await redis(['GET', key]);
+    return json(200, raw ? JSON.parse(raw) : { symbols: null, updatedAt: 0 });
+  }
+  if (request.method === 'PUT') {
+    const saved = parseSavedWatchlist(await request.json().catch(() => null));
+    if (!saved) throw new HttpError(400, 'Body must be {"symbols":[...],"updatedAt":<ms>}');
+    await redis(['SET', key, JSON.stringify(saved), 'EX', String(LIST_TTL_SECONDS)]);
+    return json(200, saved);
+  }
+  throw new HttpError(405, 'Method not allowed');
+}
 
 // Caches and limiters live per process (per warm instance on Vercel).
 const cache = createCache();
@@ -171,6 +221,7 @@ async function route(url) {
         quotes: fk ? 'finnhub' : 'sample',
         history: tk ? 'twelvedata' : 'sample',
         providers: { finnhub: finnhubState, twelvedata: twelveState },
+        sync: syncAvailable(),
       });
     }
     case 'quotes': {
@@ -205,9 +256,11 @@ async function route(url) {
 
 /** Web-standard request handler for every /api/* route. */
 export async function handleApiRequest(request) {
-  if (request.method !== 'GET') return json(405, { error: 'Method not allowed' });
+  const url = new URL(request.url);
   try {
-    return await route(new URL(request.url));
+    if (routeOf(url) === 'watchlist') return await watchlistRoute(request);
+    if (request.method !== 'GET') return json(405, { error: 'Method not allowed' });
+    return await route(url);
   } catch (err) {
     return json(err.status || 500, { error: err.message || 'Server error' });
   }

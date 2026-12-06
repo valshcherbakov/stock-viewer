@@ -22,12 +22,13 @@ server/index.js       local Node server (dev + `npm start`); not used on Vercel
 src/App.jsx           page layout, quote polling (60 s)
 src/components/       AddTicker, WatchlistTable (rows fetch their 1D sparkline), DetailPanel
 src/useFetch.js       fetch + interval refresh + retry after errors
-src/useWatchlist.js   watchlist and selection, saved in localStorage and the ?list= URL param
+src/useWatchlist.js   watchlist and selection, saved in localStorage and the ?list= URL param, synced via /api/watchlist when a sync code is set (newest updatedAt wins)
+src/components/SyncPanel.jsx  create / enter / turn off a sync code
 src/useTheme.js       light/dark theme (data-theme on <html>), saved in localStorage
 src/styles.css        design tokens (CSS variables) and all styles
 ```
 
-API routes: `status` (also runs cached live connection checks for the header pills; the Twelve Data check costs 1 credit per 10 min), `quotes?symbols=A,B`, `details?symbol=A`, `history?symbol=A&range=1D|1W|1M|1Y`. Keep `server/api.js` web-standard so it runs in both the local server and Vercel; add routes there, not in `api/`.
+API routes: `watchlist` (GET/PUT with an `X-Sync-Code` header; stores the list in Upstash Redis under a SHA-256 of the code; 501 when no Redis env vars), `status` (also runs cached live connection checks for the header pills; the Twelve Data check costs 1 credit per 10 min), `quotes?symbols=A,B`, `details?symbol=A`, `history?symbol=A&range=1D|1W|1M|1Y`. Keep `server/api.js` web-standard so it runs in both the local server and Vercel; add routes there, not in `api/`.
 
 ## Market data rules
 
@@ -56,6 +57,7 @@ Match the design in the [mockup](https://claude.ai/artifact/Xr4Y3HH5ShxecnkF8jB4
 - `vercel.json` sets framework `vite`, output `dist/`, the `/api` rewrite, and a 30 s function limit.
 - Connecting the GitHub repo in Vercel gives a preview deploy per PR and a production deploy on merge to `main`.
 - Set `FINNHUB_API_KEY` and `TWELVE_DATA_API_KEY` in Vercel → Project → Settings → Environment Variables.
+- Sync uses Upstash Redis from the Vercel Marketplace (`KV_REST_API_URL`/`KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL`/`_TOKEN`). Never log or store a sync code in plain text; it is the only secret protecting a list.
 - Production deploys (`vercel --prod`) need the user's explicit OK; see `.claude/skills/deploy/SKILL.md`.
 - Cache and rate limiter are in memory per function instance, so limits are best-effort on Vercel.
 

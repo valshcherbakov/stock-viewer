@@ -90,3 +90,56 @@ describe('API handler connection checks (keys set, providers mocked)', () => {
     expect(calls.some((u) => u.includes('api_usage'))).toBe(true);
   });
 });
+
+describe('watchlist sync', () => {
+  const code = 'ABCD-EFGH-JKLM-NPQR';
+  const call = async (method, body, headers = { 'x-sync-code': code }) => {
+    const res = await handleApiRequest(new Request('http://localhost/api/watchlist', {
+      method, headers: { ...headers, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+    }));
+    return { status: res.status, body: await res.json() };
+  };
+  const realFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    delete process.env.SYNC_MEMORY_STORE;
+  });
+
+  it('says sync is not set up without a database', async () => {
+    expect((await call('GET')).status).toBe(501);
+    expect((await get('/api/status')).body.sync).toBe(false);
+  });
+
+  it('rejects a missing or short code', async () => {
+    process.env.SYNC_MEMORY_STORE = '1';
+    expect((await call('GET', null, {})).status).toBe(400);
+    expect((await call('GET', null, { 'x-sync-code': 'abc' })).status).toBe(400);
+  });
+
+  it('stores and returns a list through Upstash REST, keyed by a hash of the code', async () => {
+    process.env.KV_REST_API_URL = 'https://redis.example.com';
+    process.env.KV_REST_API_TOKEN = 'secret-token';
+    const store = new Map();
+    const sent = [];
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const cmd = JSON.parse(init.body);
+      sent.push({ url, auth: init.headers.Authorization, cmd });
+      if (cmd[0] === 'GET') return Response.json({ result: store.get(cmd[1]) ?? null });
+      store.set(cmd[1], cmd[2]);
+      return Response.json({ result: 'OK' });
+    });
+
+    expect((await call('GET')).body).toEqual({ symbols: null, updatedAt: 0 });
+    const put = await call('PUT', { symbols: ['aapl', 'MSFT', 'bad symbol!', 'AAPL'], updatedAt: 123 });
+    expect(put.body).toEqual({ symbols: ['AAPL', 'MSFT'], updatedAt: 123 });
+    // Same code typed differently on another device finds the same list.
+    const other = await call('GET', null, { 'x-sync-code': 'abcd efgh jklm npqr' });
+    expect(other.body.symbols).toEqual(['AAPL', 'MSFT']);
+    expect(sent[0].auth).toBe('Bearer secret-token');
+    expect(sent.every((s) => !JSON.stringify(s.cmd).includes('ABCDEFGH'))).toBe(true);
+    expect((await get('/api/status')).body.sync).toBe(true);
+  });
+});
