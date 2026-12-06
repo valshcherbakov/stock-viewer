@@ -25,3 +25,4 @@ export const saveSyncedList = (code, symbols, updatedAt) =>
     headers: { 'X-Sync-Code': code, 'Content-Type': 'application/json' },
     body: JSON.stringify({ symbols, updatedAt }),
   });
+export const fetchAdvice = (symbol) => get(`/api/advice?symbol=${encodeURIComponent(symbol)}`);

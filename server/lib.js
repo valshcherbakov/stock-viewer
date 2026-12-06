@@ -220,3 +220,128 @@ export function sampleDetails(symbol) {
   const p = basePrice(symbol);
   return { symbol, name: SAMPLE_NAMES[symbol] ?? `${symbol} (sample)`, week52High: round2(p * 1.31), week52Low: round2(p * 0.72) };
 }
+
+// ---------- Adviser signals ----------
+// About 10 months of daily closes: enough for a 200-day average. One Twelve Data
+// call per symbol, cached for 6 hours (at most 4 calls a day per symbol).
+export const ADVICE_SERIES = { interval: '1day', outputsize: 220, ttlMs: 6 * 60 * 60_000 };
+
+export function sampleDaily(symbol, nowMs = Date.now()) {
+  const prevClose = basePrice(symbol);
+  const values = walk(`${symbol}:daily`, ADVICE_SERIES.outputsize);
+  const last = values[values.length - 1];
+  return {
+    points: values.map((v, i) => ({
+      t: new Date(nowMs - (values.length - 1 - i) * 86_400_000).toISOString().slice(0, 10),
+      c: round2(prevClose * (v / last)),
+    })),
+    dayVolume: 0,
+  };
+}
+
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+/** Simple moving average of the last n closes, or null with too little data. */
+export function sma(closes, n) {
+  return closes.length >= n ? mean(closes.slice(-n)) : null;
+}
+
+/** 14-day RSI with Wilder smoothing, or null with too little data. */
+export function rsi(closes, n = 14) {
+  if (closes.length <= n) return null;
+  let gain = 0;
+  let loss = 0;
+  for (let i = 1; i <= n; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d > 0) gain += d; else loss -= d;
+  }
+  gain /= n;
+  loss /= n;
+  for (let i = n + 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    gain = (gain * (n - 1) + Math.max(d, 0)) / n;
+    loss = (loss * (n - 1) + Math.max(-d, 0)) / n;
+  }
+  if (loss === 0) return 100;
+  return 100 - 100 / (1 + gain / loss);
+}
+
+const pctChange = (closes, back) =>
+  closes.length > back ? ((closes[closes.length - 1] - closes[closes.length - 1 - back]) / closes[closes.length - 1 - back]) * 100 : null;
+const money = (n) => `$${n.toFixed(2)}`;
+
+/**
+ * Rule-based read of trend, momentum and range for one stock.
+ * closes: daily closes, oldest first. price: latest price.
+ * Returns a verdict ('buy' | 'hold' | 'sell'), plain-English reasons and an entry note.
+ */
+export function computeSignals({ closes, price, week52High = null, week52Low = null }) {
+  const p = price ?? closes[closes.length - 1];
+  const m = {
+    price: p,
+    sma50: sma(closes, 50),
+    sma200: sma(closes, 200),
+    rsi: rsi(closes),
+    support: closes.length >= 20 ? Math.min(...closes.slice(-20)) : null,
+    resistance: closes.length >= 20 ? Math.max(...closes.slice(-20)) : null,
+    change1M: pctChange(closes, 21),
+    change6M: pctChange(closes, 126),
+    week52High,
+    week52Low,
+    range52: week52High != null && week52Low != null && week52High > week52Low ? (p - week52Low) / (week52High - week52Low) : null,
+  };
+  if (m.sma50 == null || m.rsi == null) {
+    return { verdict: 'hold', label: 'Not enough data', score: 0, reasons: ['Less than 50 days of price history, so there is no trend to read yet.'], entry: null, metrics: m };
+  }
+
+  let score = 0;
+  const reasons = [];
+  if (p > m.sma50) {
+    score += 1;
+    reasons.push(`Price is above its 50-day average (${money(m.sma50)}): the short-term trend is up.`);
+  } else {
+    score -= 1;
+    reasons.push(`Price is below its 50-day average (${money(m.sma50)}): the short-term trend is down.`);
+  }
+  if (m.sma200 != null) {
+    if (m.sma50 > m.sma200) {
+      score += 1;
+      reasons.push(`The 50-day average is above the 200-day (${money(m.sma200)}): the long-term trend is up.`);
+    } else {
+      score -= 1;
+      reasons.push(`The 50-day average is below the 200-day (${money(m.sma200)}): the long-term trend is down.`);
+    }
+  }
+  const r = Math.round(m.rsi);
+  if (m.rsi >= 70) {
+    score -= 1;
+    reasons.push(`RSI is ${r} (above 70): overbought, so a pullback is common from here.`);
+  } else if (m.rsi <= 30) {
+    score += 1;
+    reasons.push(`RSI is ${r} (below 30): oversold, so a bounce is common from here.`);
+  } else {
+    reasons.push(`RSI is ${r}: momentum is neither stretched nor washed out.`);
+  }
+  if (m.range52 != null) {
+    const at = Math.round(m.range52 * 100);
+    if (m.range52 >= 0.9) reasons.push(`It trades near its 52-week high (${at}% of the range).`);
+    else if (m.range52 <= 0.1) reasons.push(`It trades near its 52-week low (${at}% of the range).`);
+    else reasons.push(`It sits at ${at}% of its 52-week range.`);
+  }
+
+  const verdict = score >= 2 ? 'buy' : score <= -2 ? 'sell' : 'hold';
+  const label = { buy: 'Leaning buy', hold: 'Hold / wait', sell: 'Leaning sell' }[verdict];
+  let entry;
+  if (verdict === 'buy') {
+    entry = m.rsi > 60
+      ? `The trend is up but stretched. A pullback toward the 50-day average (${money(m.sma50)}) would be a better entry than buying all at once now.`
+      : `The trend is up and not stretched. Buying in parts is reasonable here; recent support is near ${money(m.support)}.`;
+  } else if (verdict === 'sell') {
+    entry = `The trend is down. Before buying, wait for a close back above the 50-day average (${money(m.sma50)}). If you hold it, a stop below recent support (${money(m.support)}) limits the loss.`;
+  } else {
+    entry = p > m.sma50
+      ? `Signals are mixed. A dip toward recent support (${money(m.support)}) would be a lower-risk entry.`
+      : `Signals are mixed. A close back above the 50-day average (${money(m.sma50)}) would confirm the trend is turning up.`;
+  }
+  return { verdict, label, score, reasons, entry, metrics: m };
+}
