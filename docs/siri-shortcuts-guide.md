@@ -17,6 +17,14 @@ You need two things from the Stock Viewer app:
 
 In the steps below, replace `YOUR-APP` with your app address.
 
+## Set Siri to listen and talk
+
+If a shortcut works when you tap it but, through "Hey Siri", shows a keyboard and answers in text without speaking, two Siri settings are the cause. Change them once:
+
+1. Open **Settings** → **Apple Intelligence & Siri** (on some iPhones just **Siri**).
+2. Tap **Talk & Type to Siri** (or **Type to Siri** under **Accessibility** → **Siri**) and turn typing off, or choose **Talk** only. With typing on, Siri asks for typed text instead of listening.
+3. Go back, tap **Siri Responses**, and choose **Prefer Spoken Responses**. Otherwise Siri stays silent when your phone's ring switch is on silent, and shows the answer as text.
+
 ## How the Shortcuts app works now
 
 On newer iPhones (iOS 27 with Apple Intelligence), tapping **+** in Shortcuts doesn't show an **Add Action** button any more. It asks you to **describe your shortcut** in plain words, and builds it for you. That's the easiest way, so each shortcut below starts with a description you can copy and paste. You only change two things in it: your app address and your sync code.
@@ -142,6 +150,7 @@ Even several briefs and a dozen stock checks a day stay well inside both free pl
 
 - **The described shortcut looks wrong or does something else.** Delete it (touch and hold it → **Delete**) and try the description again, or use the "By hand" steps. You can also describe a fix, such as "add a header X-Sync-Code with value …".
 - **Your answer to "Which stock?" opens Maps or another app.** The shortcut is still using **Ask for Input**. Swap it for **Dictate Text** (see "Fix the one you already made" in part 2).
+- **Through "Hey Siri" you get a keyboard, or text without speech.** Change the two Siri settings in "Set Siri to listen and talk" near the top of this guide.
 - **Siri opens the Stocks app or says "check the app" instead of running your shortcut.** The shortcut's name is too close to Apple's own Stocks commands. Rename it to something unique, like `My stock advisor`, and say only the name.
 - **Siri says it can't find the shortcut.** Say the name exactly as you typed it, or rename the shortcut to something shorter like `Stock brief`.
 - **"That sync code doesn't look right."** Copy the code again from the app's Sync panel, and check there are no extra spaces in the header.
