@@ -159,7 +159,7 @@ Every change reaches the live site through a pull request, and merging to `main`
 4. Val reviews the preview and merges the pull request into `main`.
 5. Vercel builds and publishes **production** within a couple of minutes.
 
-**Vercel settings** (from `vercel.json`): Vite framework, `npm ci` install, `npm run build`, output folder `dist/`, every `/api/<route>` rewritten to the single function `api/index.js`, 60 s maximum run time.
+**Vercel settings** (from `vercel.json`): Vite framework, `npm ci` install, `npm run build`, output folder `dist/`, every `/api/<route>` rewritten to the single function `api/index.js`, 300 s maximum run time, and a weekday cron job at 13:00 UTC that calls `/api/warm` to pre-load adviser data for the Siri brief.
 
 **Environment variables** (Vercel, then Settings, then Environment Variables):
 
