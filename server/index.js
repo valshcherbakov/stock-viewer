@@ -33,7 +33,8 @@ async function serveStatic(url, res) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
+  const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/.well-known/oauth-');
+  if (!isApi) return serveStatic(url, res);
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
