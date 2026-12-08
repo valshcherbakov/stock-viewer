@@ -105,15 +105,15 @@ Good to know:
 Custom connectors are added on the web or in the Mac app. After that they also work on your iPhone.
 
 1. Go to [claude.ai/customize/connectors](https://claude.ai/customize/connectors). In the Mac app, it's **Customize → Connectors**.
-2. Click **Add custom connector**.
-3. **Name**: `Stock Viewer`.
-4. **URL**: `YOUR-APP/api/mcp` (for example `https://stock-viewer-abc.vercel.app/api/mcp`).
-5. If you see **Authentication** choices, pick **Sign in now**. For **OAuth client**, the default is fine (either "Use Claude's published identity" or "Register automatically" works). Leave the client ID and secret empty.
+2. Click the **+** (or **+ Add**) near the top of the Connectors list, then choose **Add custom connector**. The page itself may only show plugin and directory connectors; the custom option is inside this menu.
+3. **URL**: `YOUR-APP/api/mcp` (for example `https://stock-viewer-abc.vercel.app/api/mcp`). Click **Continue**.
+4. **Name**: check it, or type `Stock Viewer`.
+5. **Sign-in method**: keep **OAuth**. For how Claude identifies itself, the default is fine (either "Use Claude's published identity" or "Register automatically" works). Leave any client ID and secret empty.
 6. Click **Add**, then **Connect**.
 7. A page opens: **Connect your watchlist**. Paste your sync code and tap **Allow**.
 8. You're back in Claude, and the connector shows **Connected**. Open it to see the seven tools.
 
-On the Free plan, Claude allows one custom connector. That's enough for this.
+On the Free plan, Claude allows one custom connector. That's enough for this. On a **Team** plan, only an owner can add connectors: **Settings → Organization settings → Connectors → Add → Custom**, then members click **Connect**.
 
 ### Step 2: Try it
 
