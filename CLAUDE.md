@@ -22,7 +22,7 @@ server/index.js       local Node server (dev + `npm start`); not used on Vercel
 src/App.jsx           page layout, quote polling (60 s)
 src/components/       AddTicker, WatchlistTable (rows fetch their 1D sparkline), DetailPanel
 src/useFetch.js       fetch + interval refresh + retry after errors
-src/useWatchlist.js   watchlist and selection, saved in localStorage and the ?list= URL param, synced via /api/watchlist when a sync code is set (newest updatedAt wins)
+src/useWatchlist.js   watchlist and selection, saved in localStorage and the ?list= URL param, synced via /api/watchlist when a sync code is set (newest updatedAt wins). On launch the device's saved list wins over ?list= and defaults (src/watchlistState.js)
 src/components/SyncPanel.jsx  create / enter / turn off a sync code
 src/components/AdviserPanel.jsx  "Financial adviser" button: rule-based buy / hold / sell read from /api/advice
 src/useTheme.js       light/dark theme (data-theme on <html>), saved in localStorage
