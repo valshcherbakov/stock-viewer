@@ -5,9 +5,12 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.js": { "maxDuration": 30 }
+    "api/index.js": { "maxDuration": 300 }
   },
   "rewrites": [
     { "source": "/api/:route", "destination": "/api?route=:route" }
+  ],
+  "crons": [
+    { "path": "/api/brief", "schedule": "0 15 * * 1-5" }
   ]
 }

@@ -75,6 +75,9 @@ The app has three layers: the page (React), the API handler shared by every envi
 | `/api/history?symbol=AAPL&range=1D` | Price points for 1D, 1W, 1M or 1Y, plus today's volume | Twelve Data |
 | `/api/advice?symbol=AAPL` | Financial adviser read: Leaning buy / Hold / Leaning sell, reasons, when to enter | Twelve Data daily closes + Finnhub, then fixed rules in `server/lib.js` |
 | `/api/watchlist` | Saved watchlist for a sync code (GET / PUT) | Upstash Redis |
+| `/api/telegram` | Telegram bot webhook: a ticker in, price and adviser read out (only answers your chat) | Finnhub, Twelve Data, Telegram |
+| `/api/brief` | Weekday watchlist brief sent to Telegram, called by a Vercel cron job | Finnhub, Twelve Data, Telegram, Upstash Redis |
+| `/api/telegram-setup?key=…` | One-time: connects the bot to the app | Telegram |
 
 **Files**
 
@@ -92,6 +95,7 @@ The app has three layers: the page (React), the API handler shared by every envi
 | `src/useFetch.js` | Fetch, refresh on a timer, retry on error |
 | `server/api.js` | All `/api` routes, caching, provider calls, connection checks |
 | `server/lib.js` | Parsing, cache, rate limiter, sample data |
+| `server/bot.js` | Telegram bot and brief: reading tickers from a message, formatting replies |
 | `api/index.js` | Vercel entry point |
 | `server/index.js` | Local server for `npm run dev` and `npm start` |
 | `vercel.json` | Build settings and the `/api` rewrite |
@@ -109,6 +113,10 @@ The adviser uses no AI. Finnhub and Twelve Data supply real prices, and fixed ru
 | RSI below 30 (oversold) / above 70 (overbought) | +1 / −1 |
 
 A total of +2 or more shows **Leaning buy**, −2 or less **Leaning sell**, anything else **Hold / wait**. The "When to enter" tip uses the 50-day average and recent 20-day support. It reads only the price chart, not news or earnings, and is not financial advice. Cost: 1 Twelve Data call per stock per 6 hours, only when the button is pressed.
+
+## Telegram bot and daily brief
+
+Text a ticker to your own Telegram bot and it replies with the price and the adviser's read. Every weekday, about an hour after the market opens, it sends a brief of your watchlist: big movers (2% or more), adviser changes since the last brief, and every stock's price. It answers only your chat. Setup: [Telegram bot guide](telegram-bot-guide.md).
 
 ## Sync across devices
 
@@ -152,7 +160,7 @@ Every change reaches the live site through a pull request, and merging to `main`
 4. Val reviews the preview and merges the pull request into `main`.
 5. Vercel builds and publishes **production** within a couple of minutes.
 
-**Vercel settings** (from `vercel.json`): Vite framework, `npm ci` install, `npm run build`, output folder `dist/`, every `/api/<route>` rewritten to the single function `api/index.js`, 30 s maximum run time.
+**Vercel settings** (from `vercel.json`): Vite framework, `npm ci` install, `npm run build`, output folder `dist/`, every `/api/<route>` rewritten to the single function `api/index.js`, 300 s maximum run time (the daily brief may wait for Twelve Data's 8-a-minute limit), and a weekday cron job at 15:00 UTC that calls `/api/brief`.
 
 **Environment variables** (Vercel, then Settings, then Environment Variables):
 
@@ -161,6 +169,9 @@ Every change reaches the live site through a pull request, and merging to `main`
 | `FINNHUB_API_KEY` | [Finnhub dashboard](https://finnhub.io/dashboard) | Production, Preview, Development |
 | `TWELVE_DATA_API_KEY` | [Twelve Data API keys](https://twelvedata.com/account/api-keys) | Production, Preview, Development |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | [Upstash console](https://console.upstash.com) → your database → REST API | Production, Preview, Development |
+| `TELEGRAM_BOT_TOKEN` | @BotFather in Telegram | Production |
+| `TELEGRAM_CHAT_ID` | Your bot tells you on /start | Production |
+| `CRON_SECRET` | A long random password you make up | Production |
 
 A change to a variable only takes effect after the next deployment, either a merge or a Redeploy. Locally, the same names go in a `.env` file (copied from `.env.example`), which git ignores.
 
