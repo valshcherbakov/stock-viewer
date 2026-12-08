@@ -75,6 +75,8 @@ The app has three layers: the page (React), the API handler shared by every envi
 | `/api/history?symbol=AAPL&range=1D` | Price points for 1D, 1W, 1M or 1Y, plus today's volume | Twelve Data |
 | `/api/advice?symbol=AAPL` | Financial adviser read: Leaning buy / Hold / Leaning sell, reasons, when to enter | Twelve Data daily closes + Finnhub, then fixed rules in `server/lib.js` |
 | `/api/watchlist` | Saved watchlist for a sync code (GET / PUT) | Upstash Redis |
+| `/api/ask?q=apple` | One stock's price and adviser read as a sentence for Siri | Finnhub (search, quote), Twelve Data |
+| `/api/brief` | Watchlist brief for Siri or a notification: big movers, adviser calls and changes | Finnhub, Twelve Data, Upstash Redis |
 
 **Files**
 
@@ -92,6 +94,7 @@ The app has three layers: the page (React), the API handler shared by every envi
 | `src/useFetch.js` | Fetch, refresh on a timer, retry on error |
 | `server/api.js` | All `/api` routes, caching, provider calls, connection checks |
 | `server/lib.js` | Parsing, cache, rate limiter, sample data |
+| `server/assistant.js` | Siri answers: stock names to tickers, spoken replies, the daily brief |
 | `api/index.js` | Vercel entry point |
 | `server/index.js` | Local server for `npm run dev` and `npm start` |
 | `vercel.json` | Build settings and the `/api` rewrite |
@@ -109,6 +112,10 @@ The adviser uses no AI. Finnhub and Twelve Data supply real prices, and fixed ru
 | RSI below 30 (oversold) / above 70 (overbought) | +1 / −1 |
 
 A total of +2 or more shows **Leaning buy**, −2 or less **Leaning sell**, anything else **Hold / wait**. The "When to enter" tip uses the 50-day average and recent 20-day support. It reads only the price chart, not news or earnings, and is not financial advice. Cost: 1 Twelve Data call per stock per 6 hours, only when the button is pressed.
+
+## Siri: stock advice and daily brief
+
+Two Apple Shortcuts call the app: "Hey Siri, give me stock advice and daily brief" reads the brief of your synced watchlist aloud, and "Hey Siri, check a stock" asks for a name ("Apple") and reads its price and adviser call. A weekday Shortcuts automation shows the brief as a notification after the market opens. Setup: [Siri shortcuts guide](siri-shortcuts-guide.md).
 
 ## Sync across devices
 
@@ -152,7 +159,7 @@ Every change reaches the live site through a pull request, and merging to `main`
 4. Val reviews the preview and merges the pull request into `main`.
 5. Vercel builds and publishes **production** within a couple of minutes.
 
-**Vercel settings** (from `vercel.json`): Vite framework, `npm ci` install, `npm run build`, output folder `dist/`, every `/api/<route>` rewritten to the single function `api/index.js`, 30 s maximum run time.
+**Vercel settings** (from `vercel.json`): Vite framework, `npm ci` install, `npm run build`, output folder `dist/`, every `/api/<route>` rewritten to the single function `api/index.js`, 60 s maximum run time.
 
 **Environment variables** (Vercel, then Settings, then Environment Variables):
 

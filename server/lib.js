@@ -119,7 +119,7 @@ export function createRateLimiter({ perMinute, perDay = Infinity, maxWaitMs = In
   let usedToday = 0;
   let chain = Promise.resolve();
 
-  async function slot() {
+  async function slot(waitLimit = maxWaitMs) {
     const today = new Date(now()).toISOString().slice(0, 10);
     if (today !== day) { day = today; usedToday = 0; }
     if (usedToday >= perDay) {
@@ -131,7 +131,7 @@ export function createRateLimiter({ perMinute, perDay = Infinity, maxWaitMs = In
       while (recent.length && now() - recent[0] >= 60_000) recent.shift();
       if (recent.length < perMinute) break;
       const wait = 60_000 - (now() - recent[0]) + 50;
-      if (wait > maxWaitMs) {
+      if (wait > waitLimit) {
         const err = new Error('Rate limit reached, try again in a minute');
         err.status = 429;
         throw err;
@@ -143,8 +143,9 @@ export function createRateLimiter({ perMinute, perDay = Infinity, maxWaitMs = In
   }
 
   return {
-    run(fn) {
-      const turn = chain.then(slot);
+    /** Run fn in the next free slot. opts.maxWaitMs overrides the wait limit (the daily brief may wait longer). */
+    run(fn, opts = {}) {
+      const turn = chain.then(() => slot(opts.maxWaitMs ?? maxWaitMs));
       chain = turn.catch(() => {});
       return turn.then(fn);
     },

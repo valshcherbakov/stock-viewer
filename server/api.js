@@ -6,12 +6,17 @@
 //   GET /api/history?symbol=A&range=1D|1W|1M|1Y   price history (Twelve Data)
 //   GET /api/advice?symbol=A       rule-based buy/hold/sell read (trend, RSI, 52-week range)
 //   GET|PUT /api/watchlist          synced watchlist for the X-Sync-Code header (Upstash Redis)
+//   GET /api/ask?q=apple            spoken-style answer for one stock: price + adviser (for Siri / Shortcuts)
+//   GET /api/brief?style=speech|text   watchlist brief for the X-Sync-Code list (for Siri / Shortcuts)
 // API keys come from FINNHUB_API_KEY and TWELVE_DATA_API_KEY and never reach the browser.
 
 import {
   ADVICE_SERIES, RANGES, computeSignals, normalizeSyncCode, parseSavedWatchlist, syncKey, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
-  parseTwelveSeries, sampleDaily, sampleDetails, sampleHistory, sampleQuote,
+  parseTwelveSeries, SAMPLE_NAMES, sampleDaily, sampleDetails, sampleHistory, sampleQuote,
 } from './lib.js';
+import {
+  BRIEF_ADVICE_LIMIT, DEFAULT_BRIEF_SYMBOLS, buildBrief, formatAskAnswer, parseSpokenQuery, pickSearchResult,
+} from './assistant.js';
 
 const keys = () => ({
   finnhub: process.env.FINNHUB_API_KEY?.trim() || '',
@@ -129,20 +134,34 @@ async function history(symbol, range) {
 }
 
 // Daily closes for the adviser: 1 Twelve Data call per symbol per 6 hours.
-async function dailyHistory(symbol) {
+// limitOpts.maxWaitMs lets the brief cap how long it waits for a rate-limit slot.
+async function dailyHistory(symbol, limitOpts) {
   if (!keys().twelve) return sampleDaily(symbol);
-  return twelveSeries(symbol, 'daily', ADVICE_SERIES);
+  return twelveSeries(symbol, 'daily', ADVICE_SERIES, limitOpts);
 }
 
-async function twelveSeries(symbol, name, cfg) {
+async function twelveSeries(symbol, name, cfg, limitOpts) {
   const key = keys().twelve;
   return cache.get(`history:${symbol}:${name}`, cfg.ttlMs, async () => {
     const qs = new URLSearchParams({ symbol, interval: cfg.interval, outputsize: String(cfg.outputsize), apikey: key });
-    const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/time_series?${qs}`, 'Twelve Data'));
+    const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/time_series?${qs}`, 'Twelve Data'), limitOpts);
     const series = parseTwelveSeries(body);
     twelveLastOk = Date.now();
     return series;
   });
+}
+
+/** The adviser's read for one symbol (shared by /api/advice, /api/ask and /api/brief). */
+async function advice(symbol, limitOpts) {
+  const [q, d, series] = await Promise.all([
+    quote(symbol).catch(() => null),
+    details(symbol).catch(() => null),
+    dailyHistory(symbol, limitOpts),
+  ]);
+  const closes = series.points.map((pt) => pt.c);
+  if (!closes.length) throw new HttpError(404, `No daily history for ${symbol}`);
+  const signals = computeSignals({ closes, price: q?.price, week52High: d?.week52High ?? null, week52Low: d?.week52Low ?? null });
+  return { symbol, name: d?.name ?? q?.name ?? symbol, ...signals, asOf: Date.now(), source: keys().twelve ? 'twelvedata' : 'sample' };
 }
 
 // ---------- Connection checks for the status pills ----------
@@ -262,19 +281,102 @@ async function route(url) {
     case 'advice': {
       const symbol = normalizeSymbol(url.searchParams.get('symbol'));
       if (!symbol) throw new HttpError(400, 'Pass a valid ?symbol=');
-      const [q, d, series] = await Promise.all([
-        quote(symbol).catch(() => null),
-        details(symbol).catch(() => null),
-        dailyHistory(symbol),
-      ]);
-      const closes = series.points.map((pt) => pt.c);
-      if (!closes.length) throw new HttpError(404, `No daily history for ${symbol}`);
-      const signals = computeSignals({ closes, price: q?.price, week52High: d?.week52High ?? null, week52Low: d?.week52Low ?? null });
-      return json(200, { symbol, name: d?.name ?? q?.name ?? symbol, ...signals, asOf: Date.now(), source: tk ? 'twelvedata' : 'sample' }, 1800);
+      return json(200, await advice(symbol), 1800);
     }
+    case 'ask':
+      return askRoute(url);
     default:
       throw new HttpError(404, 'Not found');
   }
+}
+
+// ---------- Voice assistant: Siri via Apple Shortcuts ----------
+// Answers are plain text that Siri can read aloud. Budget for a 20-stock list:
+// a brief costs ~20 Finnhub quotes (+ up to 40 cached name / 52-week lookups) and
+// up to 20 Twelve Data credits, shared with the app's 6-hour adviser cache.
+// Asking about one stock costs 1 Finnhub search (cached 7 days), 1 to 3 Finnhub
+// calls and 1 Twelve Data credit (cached 6 h). Well inside both free plans.
+
+/** Plain-text response for Shortcuts. */
+const text = (status, body, cdnSeconds = 0) =>
+  new Response(body, {
+    status,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': status === 200 && cdnSeconds > 0 ? `public, max-age=0, s-maxage=${cdnSeconds}` : 'no-store',
+    },
+  });
+
+/** A spoken or typed stock name or ticker -> a symbol, or null. */
+async function findSymbol(input) {
+  const { ticker, query } = parseSpokenQuery(input);
+  if (ticker) return ticker;
+  if (!query) return null;
+  const compact = normalizeSymbol(query.replace(/\s+/g, ''));
+  if (!keys().finnhub) {
+    const samples = Object.entries(SAMPLE_NAMES).map(([symbol, description]) => ({ symbol, description }));
+    return pickSearchResult(samples, query) ?? compact;
+  }
+  const found = await cache.get(`search:${query.toLowerCase()}`, 7 * 24 * 3_600_000, async () => {
+    const body = await finnhub('search', { q: query, exchange: 'US' });
+    return pickSearchResult(body?.result, query);
+  }).catch(() => null);
+  return found ?? compact;
+}
+
+async function askRoute(url) {
+  const input = url.searchParams.get('q') || url.searchParams.get('symbol') || '';
+  if (!input.trim()) return text(400, 'Tell me a stock, like Apple or A A P L.');
+  const symbol = await findSymbol(input);
+  if (!symbol) return text(200, `Sorry, I couldn't find a stock called ${input.slice(0, 60)}.`);
+  let q = null;
+  try { q = await quote(symbol); } catch (err) {
+    if (err.status === 404) return text(200, `Sorry, I couldn't find a stock called ${input.slice(0, 60)}.`);
+  }
+  const a = await advice(symbol).catch(() => null);
+  const answer = formatAskAnswer({ symbol, quote: q, advice: a }, { detail: url.searchParams.get('detail') === '1' });
+  return text(200, answer, q && a ? 60 : 0);
+}
+
+// How long the brief may spend waiting for Twelve Data slots (8 a minute) before
+// it answers with what it has, so Shortcuts doesn't time out. The reads it did
+// get stay cached for 6 hours, so asking again a minute later fills in the rest.
+const BRIEF_ADVICE_BUDGET_MS = 25_000;
+
+/** Watchlist brief for the X-Sync-Code list (or the default list without a code). */
+async function briefRoute(request, url) {
+  if (request.method !== 'GET') return text(405, 'Method not allowed');
+  const style = url.searchParams.get('style') === 'text' ? 'text' : 'speech';
+  const rawCode = request.headers.get('x-sync-code');
+  let symbols = DEFAULT_BRIEF_SYMBOLS;
+  let stateKey = null;
+  if (rawCode) {
+    const code = normalizeSyncCode(rawCode);
+    if (!code) return text(400, 'That sync code doesn\'t look right. Copy it again from the app\'s Sync panel.');
+    if (!syncAvailable()) return text(501, 'Sync is not set up on the server, so I can\'t read your watchlist.');
+    const key = await syncKey(code);
+    const raw = await redis(['GET', key]);
+    const saved = raw ? JSON.parse(raw) : null;
+    if (!saved?.symbols?.length) return text(200, 'I couldn\'t find a watchlist for that sync code. Check it in the app\'s Sync panel.');
+    symbols = saved.symbols;
+    stateKey = `${key}:brief`;
+  }
+
+  const quotes = await Promise.allSettled(symbols.map(quote));
+  const items = symbols.map((symbol, i) => ({ symbol, quote: quotes[i].status === 'fulfilled' ? quotes[i].value : null, advice: null }));
+  // One stock at a time so Twelve Data's 8-a-minute limit is respected; give up
+  // waiting once the time budget is spent and report the rest as still loading.
+  const started = Date.now();
+  for (const item of items.slice(0, BRIEF_ADVICE_LIMIT)) {
+    if (!item.quote) continue;
+    const left = BRIEF_ADVICE_BUDGET_MS - (Date.now() - started);
+    item.advice = await advice(item.symbol, { maxWaitMs: Math.max(0, left) }).catch(() => null);
+  }
+
+  const previous = stateKey ? JSON.parse((await redis(['GET', stateKey]).catch(() => null)) || '{}') : {};
+  const { text: body, verdicts } = buildBrief(items, previous, { style });
+  if (stateKey) await redis(['SET', stateKey, JSON.stringify(verdicts), 'EX', String(LIST_TTL_SECONDS)]).catch(() => {});
+  return text(200, body);
 }
 
 /** Web-standard request handler for every /api/* route. */
@@ -282,6 +384,7 @@ export async function handleApiRequest(request) {
   const url = new URL(request.url);
   try {
     if (routeOf(url) === 'watchlist') return await watchlistRoute(request);
+    if (routeOf(url) === 'brief') return await briefRoute(request, url);
     if (request.method !== 'GET') return json(405, { error: 'Method not allowed' });
     return await route(url);
   } catch (err) {
