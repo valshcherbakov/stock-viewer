@@ -3,7 +3,7 @@
 This guide sets up three things on your iPhone, using only the built-in **Shortcuts** app. Nothing to install, nothing to pay.
 
 1. **"Hey Siri, give me stock advice and daily brief"**: Siri reads your watchlist brief aloud (big movers, which stocks lean buy or sell, and any change in the adviser's call).
-2. **"Hey Siri, check a stock"**: Siri asks "Which stock?", you say a name like "Apple" or spell "A A P L", and it reads the price and the adviser's advice.
+2. **"Hey Siri, my stock advisor"**: Siri asks "Which stock?", you say a name like "Apple" or spell "A A P L", and it reads the price and the adviser's advice.
 3. **A weekday notification** about 30 minutes after the market opens, with the full brief.
 
 It takes about 10 minutes, and most of it is copy and paste. The same shortcuts also work on a Mac, iPad and Apple Watch once they sync through iCloud.
@@ -57,7 +57,9 @@ If your phone shows **Add Action** instead (older iPhones, or Apple Intelligence
 
 Every weekday morning before the market opens, the app pre-loads the adviser data for your watchlist, so the brief answers in a few seconds. That starts the morning after your first brief, because your first brief is what tells the app which list to pre-load. Until then, or if you add new stocks, the brief may take up to 30 seconds. If it says it couldn't get advice for some stocks, ask again a minute later.
 
-## 2. "Check a stock"
+## 2. "My stock advisor" (check one stock)
+
+Give this shortcut a name that sounds nothing like Apple's own apps. With a name like "Check a stock", Siri sends you to the built-in Stocks app instead of running your shortcut. "My stock advisor" works well.
 
 **Describe it (easiest)**
 
@@ -65,7 +67,7 @@ Every weekday morning before the market opens, the app pre-loads the adviser dat
 2. Copy this, replace `YOUR-APP`, paste it, and send it:
 
    ```
-   Ask me "Which stock?" and wait for a text answer. URL-encode my answer. Get the contents of the URL YOUR-APP/api/ask?q= followed by the encoded answer. Then speak the result out loud. Name the shortcut "Check a stock".
+   Ask me "Which stock?" and wait for a text answer. URL-encode my answer. Get the contents of the URL YOUR-APP/api/ask?q= followed by the encoded answer. Then speak the result out loud. Name the shortcut "My stock advisor".
    ```
 
 3. **Check it**: open the steps. You should see **Ask for Input** ("Which stock?"), **URL Encode**, a URL ending in `api/ask?q=` followed by **URL Encoded Text**, **Get contents of URL**, and **Speak**. No header is needed here.
@@ -73,14 +75,16 @@ Every weekday morning before the market opens, the app pre-loads the adviser dat
 
 **By hand (if you see Add Action)**
 
-1. Tap **+** and rename the shortcut to `Check a stock`.
+1. Tap **+** and rename the shortcut to `My stock advisor`.
 2. Add **Ask for Input**. Tap **Prompt** and type `Which stock?`. Leave the type as **Text**.
 3. Add **URL Encode**. It should say *URL Encode Provided Input*.
 4. Add **URL**. Type `YOUR-APP/api/ask?q=`, then right after the `=` tap **URL Encoded Text** in the bar above the keyboard.
 5. Add **Get Contents of URL**, then **Speak Text**.
 6. Tap **Done**.
 
-**Try it**: **"Hey Siri, check a stock"**, then answer **"Apple"**. You'll hear:
+Already made one called "Check a stock"? Touch and hold it in Shortcuts, choose **Rename**, and type `My stock advisor`.
+
+**Try it**: say only **"Hey Siri, my stock advisor"** and wait. Siri asks **"Which stock?"**, then you answer **"Apple"**. Say the stock as a separate answer: if you say the stock in the same breath ("my stock advisor Apple"), Siri can't pass it to the shortcut. You'll hear:
 
 > Apple, A A P L, is at $187.23, up 0.8% today. The adviser says leaning buy. The trend is up and not stretched. Buying in parts is reasonable here; recent support is near $180.10. This is a rule-based signal, not financial advice.
 
@@ -119,6 +123,7 @@ Even several briefs and a dozen stock checks a day stay well inside both free pl
 ## If something goes wrong
 
 - **The described shortcut looks wrong or does something else.** Delete it (touch and hold it → **Delete**) and try the description again, or use the "By hand" steps. You can also describe a fix, such as "add a header X-Sync-Code with value …".
+- **Siri opens the Stocks app or says "check the app" instead of running your shortcut.** The shortcut's name is too close to Apple's own Stocks commands. Rename it to something unique, like `My stock advisor`, and say only the name.
 - **Siri says it can't find the shortcut.** Say the name exactly as you typed it, or rename the shortcut to something shorter like `Stock brief`.
 - **"That sync code doesn't look right."** Copy the code again from the app's Sync panel, and check there are no extra spaces in the header.
 - **"I couldn't find a watchlist for that sync code."** The code works in the app but has no list yet: open the app, add a stock, and try again.
