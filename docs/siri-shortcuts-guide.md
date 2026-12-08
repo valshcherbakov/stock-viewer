@@ -6,7 +6,7 @@ This guide sets up three things on your iPhone, using only the built-in **Shortc
 2. **"Hey Siri, check a stock"**: Siri asks "Which stock?", you say a name like "Apple" or spell "A A P L", and it reads the price and the adviser's advice.
 3. **A weekday notification** about 30 minutes after the market opens, with the full brief.
 
-It takes about 10 minutes. The same shortcuts also work on a Mac, iPad and Apple Watch once they sync through iCloud.
+It takes about 10 minutes, and most of it is copy and paste. The same shortcuts also work on a Mac, iPad and Apple Watch once they sync through iCloud.
 
 ## Before you start
 
@@ -17,19 +17,41 @@ You need two things from the Stock Viewer app:
 
 In the steps below, replace `YOUR-APP` with your app address.
 
+## How the Shortcuts app works now
+
+On newer iPhones (iOS 27 with Apple Intelligence), tapping **+** in Shortcuts doesn't show an **Add Action** button any more. It asks you to **describe your shortcut** in plain words, and builds it for you. That's the easiest way, so each shortcut below starts with a description you can copy and paste. You only change two things in it: your app address and your sync code.
+
+After it builds the shortcut, always open it to check it (step "Check it" below), because the AI sometimes misses a detail such as the header.
+
+If your phone shows **Add Action** instead (older iPhones, or Apple Intelligence turned off), use the "By hand" steps under each shortcut.
+
 ## 1. "Give me stock advice and daily brief"
 
-1. Open **Shortcuts** and tap **+** (top right) to make a new shortcut.
-2. Tap the name at the top, choose **Rename**, and type: `Give me stock advice and daily brief`. This name is what you say to Siri.
-3. Tap **Add Action**, search for **Get Contents of URL**, and tap it.
-4. Tap the blue **URL** and type: `YOUR-APP/api/brief`
-5. Tap the small arrow (**>**) on the action to show more options. Under **Headers**, tap **Add new header**:
-   - **Key**: `X-Sync-Code`
-   - **Text**: your sync code
-6. Tap the search bar at the bottom, search for **Speak Text**, and add it. It already says *Speak Contents of URL*, which is right.
-7. Tap **Done**.
+**Describe it (easiest)**
 
-Try it: say **"Hey Siri, give me stock advice and daily brief"**. You'll hear something like:
+1. Open **Shortcuts**, make sure you're on the **Shortcuts** tab, and tap **+** (top right).
+2. Copy this, replace `YOUR-APP` and `YOUR-SYNC-CODE`, paste it into the description box, and send it:
+
+   ```
+   Get the contents of the URL YOUR-APP/api/brief using GET, with a request header named X-Sync-Code set to YOUR-SYNC-CODE. Then speak the result out loud. Name the shortcut "Give me stock advice and daily brief".
+   ```
+
+3. **Check it**: tap the edit option to see the steps. You should see two actions:
+   - **Get contents of** your `…/api/brief` address. Tap the small arrow (**>**) on it: **Method** is GET, and under **Headers** there's `X-Sync-Code` with your code. If the header is missing, tap **Add new header** and add it.
+   - **Speak** (or **Speak Text**) with **Contents of URL**.
+4. Check the name at the top is `Give me stock advice and daily brief`. If not, tap the name, choose **Rename**, and fix it. This name is what you say to Siri.
+5. Tap **Done**.
+
+**By hand (if you see Add Action)**
+
+1. Tap **+**, then tap the name at the top → **Rename** → `Give me stock advice and daily brief`.
+2. Tap **Add Action**, then type `Get Contents of URL` in the search field at the bottom and tap it.
+3. Tap the blue **URL** and type `YOUR-APP/api/brief`.
+4. Tap the arrow (**>**) on the action, and under **Headers** tap **Add new header**: key `X-Sync-Code`, text your sync code.
+5. In the search field at the bottom, type `Speak Text` and tap it. It should say *Speak Contents of URL*.
+6. Tap **Done**.
+
+**Try it**: say **"Hey Siri, give me stock advice and daily brief"**. You'll hear something like:
 
 > Here is your stock brief for Monday, December 8. Big movers: NVIDIA is up 4.2% at $120.00. Leaning buy: Microsoft and Apple. Leaning sell: Tesla. 2 stocks are on hold. These are rule-based signals, not financial advice.
 
@@ -37,36 +59,51 @@ The first brief of the day can take up to 30 seconds while the adviser loads you
 
 ## 2. "Check a stock"
 
-1. In Shortcuts, tap **+** and rename the new shortcut to `Check a stock`.
-2. Add the action **Ask for Input**. Tap **Prompt** and type `Which stock?`. Leave the type as **Text**.
-3. Add the action **URL Encode**. It should say *URL Encode Provided Input*. (This makes a name with spaces, like "Bank of America", safe to send.)
-4. Add the action **URL**. Type `YOUR-APP/api/ask?q=`, then, right after the `=`, tap **URL Encoded Text** in the suggestions bar above the keyboard to insert it.
-5. Add **Get Contents of URL**. It should say *Get contents of URL*; no headers needed here.
-6. Add **Speak Text** (*Speak Contents of URL*).
-7. Tap **Done**.
+**Describe it (easiest)**
 
-Try it: **"Hey Siri, check a stock"**, then answer **"Apple"**. You'll hear:
+1. In Shortcuts, tap **+**.
+2. Copy this, replace `YOUR-APP`, paste it, and send it:
+
+   ```
+   Ask me "Which stock?" and wait for a text answer. URL-encode my answer. Get the contents of the URL YOUR-APP/api/ask?q= followed by the encoded answer. Then speak the result out loud. Name the shortcut "Check a stock".
+   ```
+
+3. **Check it**: open the steps. You should see **Ask for Input** ("Which stock?"), **URL Encode**, a URL ending in `api/ask?q=` followed by **URL Encoded Text**, **Get contents of URL**, and **Speak**. No header is needed here.
+4. Tap **Done**.
+
+**By hand (if you see Add Action)**
+
+1. Tap **+** and rename the shortcut to `Check a stock`.
+2. Add **Ask for Input**. Tap **Prompt** and type `Which stock?`. Leave the type as **Text**.
+3. Add **URL Encode**. It should say *URL Encode Provided Input*.
+4. Add **URL**. Type `YOUR-APP/api/ask?q=`, then right after the `=` tap **URL Encoded Text** in the bar above the keyboard.
+5. Add **Get Contents of URL**, then **Speak Text**.
+6. Tap **Done**.
+
+**Try it**: **"Hey Siri, check a stock"**, then answer **"Apple"**. You'll hear:
 
 > Apple, A A P L, is at $187.23, up 0.8% today. The adviser says leaning buy. The trend is up and not stretched. Buying in parts is reasonable here; recent support is near $180.10. This is a rule-based signal, not financial advice.
 
 Tips:
 - Company names work for most stocks ("Tesla", "Microsoft", "Ford"). For a small or unusual company, spell the ticker: "T S L A".
-- Want the reasons too? Make the URL `YOUR-APP/api/ask?detail=1&q=` instead. Siri then also reads the moving averages, RSI and 52-week range behind the advice.
+- Want the reasons too? Use `YOUR-APP/api/ask?detail=1&q=` instead. Siri then also reads the moving averages, RSI and 52-week range behind the advice.
 
 ## 3. Weekday notification after the market opens
 
-The US market opens at 9:30 AM New York time. A brief at 10:00 AM New York time has real moves to report.
+The US market opens at 9:30 AM New York time. A brief at 10:00 AM New York time has real moves to report. Automations are made by hand on every iPhone.
 
 1. In Shortcuts, tap the **Automation** tab at the bottom, then **+** (or **New Automation**).
 2. Choose **Time of Day**.
 3. Set the time to 10:00 AM New York time in your own time zone (10:00 AM Eastern, 9:00 AM Central, 8:00 AM Mountain, 7:00 AM Pacific).
 4. Under **Repeat**, choose **Weekly** and select **Monday to Friday** only.
 5. Choose **Run Immediately** and turn off **Notify When Run**, so it runs without asking you. Tap **Next**.
-6. Tap **New Blank Automation**, then add **Get Contents of URL**:
+6. Tap **New Blank Automation**. Use the search field at the bottom (or **Add Action**) to add **Get Contents of URL**:
    - URL: `YOUR-APP/api/brief?style=text`
-   - Show more (**>**) → **Headers** → add `X-Sync-Code` with your sync code, as in part 1.
-7. Add **Show Notification**. Tap its text and replace it with **Contents of URL** from the suggestions bar.
+   - Arrow (**>**) → **Headers** → add `X-Sync-Code` with your sync code, as in part 1.
+7. Search for and add **Show Notification**. Tap its text and replace it with **Contents of URL** from the bar above the keyboard.
 8. Tap **Done**.
+
+Shortcut: if the screen offers to describe the automation instead, paste: `Get the contents of YOUR-APP/api/brief?style=text with a request header X-Sync-Code set to YOUR-SYNC-CODE, then show the result as a notification.` and check it the same way as part 1.
 
 Each weekday morning a notification appears with the full brief: big movers with ▲/▼ and +/− signs, adviser changes, and every stock's price and call. On market holidays it says the market is closed and shows the last prices.
 
@@ -81,6 +118,7 @@ Even several briefs and a dozen stock checks a day stay well inside both free pl
 
 ## If something goes wrong
 
+- **The described shortcut looks wrong or does something else.** Delete it (touch and hold it → **Delete**) and try the description again, or use the "By hand" steps. You can also describe a fix, such as "add a header X-Sync-Code with value …".
 - **Siri says it can't find the shortcut.** Say the name exactly as you typed it, or rename the shortcut to something shorter like `Stock brief`.
 - **"That sync code doesn't look right."** Copy the code again from the app's Sync panel, and check there are no extra spaces in the header.
 - **"I couldn't find a watchlist for that sync code."** The code works in the app but has no list yet: open the app, add a stock, and try again.
