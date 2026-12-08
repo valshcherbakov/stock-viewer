@@ -4,7 +4,7 @@
 | --- | --- |
 | [System overview](system-overview.md) | How the app works: architecture diagram, data flow, API routes, files, free-tier budget, Financial adviser rules, sync, deployment, troubleshooting |
 | [Vercel setup guide](vercel-setup-guide.md) | Step by step: import the repo to Vercel, add API keys, redeploy |
-| [Telegram bot guide](telegram-bot-guide.md) | Step by step: create the bot, connect it, use it, and the weekday brief |
+| [Siri shortcuts guide](siri-shortcuts-guide.md) | Step by step: "Hey Siri, give me stock advice and daily brief", "check a stock", and a weekday notification |
 | [Design brief](stock-watchlist-design.md) | The original UI design and data source choices |
 
 ## Screenshots
