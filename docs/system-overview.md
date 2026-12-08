@@ -115,7 +115,7 @@ A total of +2 or more shows **Leaning buy**, −2 or less **Leaning sell**, anyt
 
 ## Siri: stock advice and daily brief
 
-Two Apple Shortcuts call the app: "Hey Siri, give me stock advice and daily brief" reads the brief of your synced watchlist aloud, and "Hey Siri, check a stock" asks for a name ("Apple") and reads its price and adviser call. A weekday Shortcuts automation shows the brief as a notification after the market opens. Setup: [Siri shortcuts guide](siri-shortcuts-guide.md).
+Two Apple Shortcuts call the app: "Hey Siri, give me stock advice and daily brief" reads the brief of your synced watchlist aloud, and "Hey Siri, my stock advisor" asks for a name ("Apple") and reads its price and adviser call. A weekday Shortcuts automation shows the brief as a notification after the market opens. Setup: [Siri shortcuts guide](siri-shortcuts-guide.md).
 
 ## Sync across devices
 
