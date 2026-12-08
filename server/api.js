@@ -8,6 +8,7 @@
 //   GET|PUT /api/watchlist          synced watchlist for the X-Sync-Code header (Upstash Redis)
 //   GET /api/ask?q=apple            spoken-style answer for one stock: price + adviser (for Siri / Shortcuts)
 //   GET /api/brief?style=speech|text   watchlist brief for the X-Sync-Code list (for Siri / Shortcuts)
+//   GET /api/warm                   weekday-morning cron: pre-loads adviser data for lists that use the brief
 // API keys come from FINNHUB_API_KEY and TWELVE_DATA_API_KEY and never reach the browser.
 
 import {
@@ -15,7 +16,7 @@ import {
   parseTwelveSeries, SAMPLE_NAMES, sampleDaily, sampleDetails, sampleHistory, sampleQuote,
 } from './lib.js';
 import {
-  BRIEF_ADVICE_LIMIT, DEFAULT_BRIEF_SYMBOLS, buildBrief, formatAskAnswer, parseSpokenQuery, pickSearchResult,
+  BRIEF_ADVICE_LIMIT, DEFAULT_BRIEF_SYMBOLS, buildBrief, nyDate, formatAskAnswer, parseSpokenQuery, pickSearchResult,
 } from './assistant.js';
 
 const keys = () => ({
@@ -37,9 +38,17 @@ const syncAvailable = () => Boolean(redisConfig()) || process.env.SYNC_MEMORY_ST
 async function redis(command) {
   const cfg = redisConfig();
   if (!cfg) {
-    const [op, key, value] = command;
+    const [op, key, ...rest] = command;
     if (op === 'GET') return memoryStore.get(key) ?? null;
-    memoryStore.set(key, value);
+    if (op === 'SADD') {
+      const set = memoryStore.get(key) instanceof Set ? memoryStore.get(key) : new Set();
+      rest.forEach((m) => set.add(m));
+      memoryStore.set(key, set);
+      return rest.length;
+    }
+    if (op === 'SMEMBERS') return [...(memoryStore.get(key) ?? [])];
+    if (op === 'EXPIRE') return 1;
+    memoryStore.set(key, rest[0]);
     return 'OK';
   }
   const res = await fetch(cfg.url, {
@@ -133,22 +142,40 @@ async function history(symbol, range) {
   return twelveSeries(symbol, range, RANGES[range]);
 }
 
-// Daily closes for the adviser: 1 Twelve Data call per symbol per 6 hours.
+// Daily closes for the adviser. They only change once a day, so besides the
+// in-memory cache they are kept in Redis (when set up) for the New York trading
+// date: every function instance shares them, and the weekday-morning warm-up
+// (/api/warm) means the brief rarely needs a live Twelve Data call at all.
+// Cost: at most 1 Twelve Data call per symbol per day.
 // limitOpts.maxWaitMs lets the brief cap how long it waits for a rate-limit slot.
+const DAILY_SERIES_TTL_SECONDS = 36 * 3600;
+const dailySeriesKey = (symbol) => `daily:${symbol}:${nyDate(Date.now())}`;
+
 async function dailyHistory(symbol, limitOpts) {
   if (!keys().twelve) return sampleDaily(symbol);
-  return twelveSeries(symbol, 'daily', ADVICE_SERIES, limitOpts);
-}
-
-async function twelveSeries(symbol, name, cfg, limitOpts) {
-  const key = keys().twelve;
-  return cache.get(`history:${symbol}:${name}`, cfg.ttlMs, async () => {
-    const qs = new URLSearchParams({ symbol, interval: cfg.interval, outputsize: String(cfg.outputsize), apikey: key });
-    const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/time_series?${qs}`, 'Twelve Data'), limitOpts);
-    const series = parseTwelveSeries(body);
-    twelveLastOk = Date.now();
+  return cache.get(`history:${symbol}:daily`, ADVICE_SERIES.ttlMs, async () => {
+    if (syncAvailable()) {
+      const saved = await redis(['GET', dailySeriesKey(symbol)]).catch(() => null);
+      if (saved) return JSON.parse(saved);
+    }
+    const series = await fetchTwelveSeries(symbol, ADVICE_SERIES, limitOpts);
+    if (syncAvailable()) {
+      await redis(['SET', dailySeriesKey(symbol), JSON.stringify(series), 'EX', String(DAILY_SERIES_TTL_SECONDS)]).catch(() => {});
+    }
     return series;
   });
+}
+
+async function twelveSeries(symbol, name, cfg) {
+  return cache.get(`history:${symbol}:${name}`, cfg.ttlMs, () => fetchTwelveSeries(symbol, cfg));
+}
+
+async function fetchTwelveSeries(symbol, cfg, limitOpts) {
+  const qs = new URLSearchParams({ symbol, interval: cfg.interval, outputsize: String(cfg.outputsize), apikey: keys().twelve });
+  const body = await twelveLimit.run(() => getJson(`https://api.twelvedata.com/time_series?${qs}`, 'Twelve Data'), limitOpts);
+  const series = parseTwelveSeries(body);
+  twelveLastOk = Date.now();
+  return series;
 }
 
 /** The adviser's read for one symbol (shared by /api/advice, /api/ask and /api/brief). */
@@ -343,6 +370,62 @@ async function askRoute(url) {
 // get stay cached for 6 hours, so asking again a minute later fills in the rest.
 const BRIEF_ADVICE_BUDGET_MS = 25_000;
 
+const BRIEF_LISTS_KEY = 'brief:lists';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Adviser read within a time budget. Twelve Data counts credits per clock minute
+ * across all of the app's instances, so the app's own charts can use up a minute
+ * the brief then hits. When that happens and the budget allows, wait for the next
+ * minute and try once more.
+ */
+async function adviceWithRetry(symbol, budgetMs) {
+  const started = Date.now();
+  try {
+    return await advice(symbol, { maxWaitMs: Math.max(0, budgetMs) });
+  } catch (err) {
+    const toNextMinute = 60_000 - (Date.now() % 60_000) + 1_000;
+    const left = budgetMs - (Date.now() - started);
+    if (err?.status !== 429 || /daily/i.test(err.message) || toNextMinute > left) throw err;
+    await sleep(toNextMinute);
+    return advice(symbol, { maxWaitMs: Math.max(0, left - toNextMinute) });
+  }
+}
+
+/**
+ * Weekday-morning warm-up, called by the Vercel cron in vercel.json before the
+ * market opens. Loads the daily history for every stock on the lists that use the
+ * brief (at most 40 symbols, so at most 40 Twelve Data credits a day), so the
+ * brief can answer straight from Redis. Symbols already loaded today cost nothing,
+ * so calling it again is harmless; it needs no secret.
+ */
+const WARM_LIMIT = 40;
+const WARM_BUDGET_MS = 240_000;
+
+async function warmRoute() {
+  if (!keys().twelve || !syncAvailable()) return json(200, { warmed: 0, skipped: 'Twelve Data key or Redis not set up' });
+  const listKeys = (await redis(['SMEMBERS', BRIEF_LISTS_KEY]).catch(() => [])) || [];
+  const symbols = [];
+  for (const key of listKeys) {
+    const raw = await redis(['GET', key]).catch(() => null);
+    for (const s of raw ? JSON.parse(raw).symbols || [] : []) if (!symbols.includes(s)) symbols.push(s);
+  }
+  const started = Date.now();
+  let warmed = 0;
+  const failed = [];
+  for (const symbol of symbols.slice(0, WARM_LIMIT)) {
+    const left = WARM_BUDGET_MS - (Date.now() - started);
+    if (left <= 0) { failed.push(symbol); continue; }
+    try {
+      await dailyHistory(symbol, { maxWaitMs: left });
+      warmed += 1;
+    } catch {
+      failed.push(symbol);
+    }
+  }
+  return json(200, { lists: listKeys.length, symbols: symbols.length, warmed, failed });
+}
+
 /** Watchlist brief for the X-Sync-Code list (or the default list without a code). */
 async function briefRoute(request, url) {
   if (request.method !== 'GET') return text(405, 'Method not allowed');
@@ -360,6 +443,8 @@ async function briefRoute(request, url) {
     if (!saved?.symbols?.length) return text(200, 'I couldn\'t find a watchlist for that sync code. Check it in the app\'s Sync panel.');
     symbols = saved.symbols;
     stateKey = `${key}:brief`;
+    // Remember (by hash only) that this list uses the brief, so /api/warm pre-loads it.
+    await redis(['SADD', BRIEF_LISTS_KEY, key]).catch(() => {});
   }
 
   const quotes = await Promise.allSettled(symbols.map(quote));
@@ -370,7 +455,7 @@ async function briefRoute(request, url) {
   for (const item of items.slice(0, BRIEF_ADVICE_LIMIT)) {
     if (!item.quote) continue;
     const left = BRIEF_ADVICE_BUDGET_MS - (Date.now() - started);
-    item.advice = await advice(item.symbol, { maxWaitMs: Math.max(0, left) }).catch((err) => {
+    item.advice = await adviceWithRetry(item.symbol, left).catch((err) => {
       item.adviceError = err?.message || 'failed';
       return null;
     });
@@ -388,6 +473,7 @@ export async function handleApiRequest(request) {
   try {
     if (routeOf(url) === 'watchlist') return await watchlistRoute(request);
     if (routeOf(url) === 'brief') return await briefRoute(request, url);
+    if (routeOf(url) === 'warm') return await warmRoute();
     if (request.method !== 'GET') return json(405, { error: 'Method not allowed' });
     return await route(url);
   } catch (err) {

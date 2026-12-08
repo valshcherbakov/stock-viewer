@@ -55,7 +55,7 @@ If your phone shows **Add Action** instead (older iPhones, or Apple Intelligence
 
 > Here is your stock brief for Monday, December 8. Big movers: NVIDIA is up 4.2% at $120.00. Here is the adviser's advice. Microsoft: leaning buy, uptrend. Tesla: leaning sell, downtrend. NVIDIA: hold and wait, uptrend, overbought. For Microsoft: The trend is up and not stretched. Buying in parts is reasonable here; recent support is near $327.52. These are rule-based signals, not financial advice.
 
-The first brief of the day can take up to 30 seconds while the adviser loads your stocks (the free chart data allows 8 lookups a minute). If it says it couldn't get advice for some stocks, ask again a minute later.
+Every weekday morning before the market opens, the app pre-loads the adviser data for your watchlist, so the brief answers in a few seconds. That starts the morning after your first brief, because your first brief is what tells the app which list to pre-load. Until then, or if you add new stocks, the brief may take up to 30 seconds. If it says it couldn't get advice for some stocks, ask again a minute later.
 
 ## 2. "Check a stock"
 

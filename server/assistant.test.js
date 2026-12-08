@@ -225,4 +225,43 @@ describe('ask and brief routes (sample data)', () => {
     expect((await call('/api/brief', { 'x-sync-code': 'nope' })).status).toBe(400);
     expect((await call('/api/brief', { 'x-sync-code': 'ZZZZ-ZZZZ-ZZZZ-ZZZZ' })).body).toMatch(/couldn't find a watchlist/);
   });
+
+  it('warms adviser data for brief lists once a day, then answers from the cache', async () => {
+    process.env.SYNC_MEMORY_STORE = '1';
+    process.env.TWELVE_DATA_API_KEY = 'test-twelve';
+    const twelve = [];
+    globalThis.fetch = vi.fn(async (url) => {
+      const u = new URL(String(url));
+      if (u.hostname !== 'api.twelvedata.com') throw new Error(`unexpected ${u}`);
+      twelve.push(u.searchParams.get('symbol'));
+      const values = Array.from({ length: 220 }, (_, i) => ({ datetime: `2026-01-01 00:00:${String(i).padStart(3, '0')}`, close: String(100 + i * 0.1), volume: '1' }));
+      return Response.json({ status: 'ok', values });
+    });
+    const code = 'WARM-WARM-WARM-WARM';
+    await handleApiRequest(new Request('http://localhost/api/watchlist', {
+      method: 'PUT', headers: { 'x-sync-code': code, 'content-type': 'application/json' }, body: JSON.stringify({ symbols: ['WRMA', 'WRMB'], updatedAt: 5 }),
+    }));
+    // Without the brief having been used, nothing is warmed.
+    let res = await handleApiRequest(new Request('http://localhost/api/warm'));
+    expect(await res.json()).toMatchObject({ lists: expect.any(Number), warmed: expect.any(Number) });
+    expect(twelve).not.toContain('WRMA');
+
+    // The brief registers the list (by its hash) and loads both stocks once.
+    const brief = await call('/api/brief', { 'x-sync-code': code });
+    expect(brief.body).toMatch(/adviser's advice/);
+    expect(twelve.filter((s) => s.startsWith('WRM')).sort()).toEqual(['WRMA', 'WRMB']);
+
+    // Warming now covers the list but costs no new calls: the data is already loaded today.
+    res = await handleApiRequest(new Request('http://localhost/api/warm'));
+    const warm = await res.json();
+    expect(warm.warmed).toBeGreaterThanOrEqual(2);
+    expect(warm.failed).toEqual([]);
+    expect(twelve.filter((s) => s.startsWith('WRM'))).toHaveLength(2);
+    delete process.env.TWELVE_DATA_API_KEY;
+  });
+
+  it('warm-up does nothing without a Twelve Data key', async () => {
+    const res = await handleApiRequest(new Request('http://localhost/api/warm'));
+    expect(await res.json()).toMatchObject({ warmed: 0 });
+  });
 });
