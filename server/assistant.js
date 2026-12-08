@@ -98,6 +98,34 @@ export function tradedToday(quotes, nowMs = Date.now()) {
   return quotes.some((q) => q?.time && nyDate(q.time) === today);
 }
 
+/**
+ * A few spoken words on why the adviser says what it says:
+ * "uptrend", "downtrend, oversold", "mixed signals".
+ */
+export function shortReason(advice) {
+  const m = advice?.metrics || {};
+  const parts = [];
+  const shortUp = m.price != null && m.sma50 != null ? m.price > m.sma50 : null;
+  const longUp = m.sma50 != null && m.sma200 != null ? m.sma50 > m.sma200 : null;
+  if (shortUp === null) parts.push('not enough history yet');
+  else if (longUp === null || shortUp === longUp) parts.push(shortUp ? 'uptrend' : 'downtrend');
+  else parts.push(shortUp ? 'bouncing within a longer downtrend' : 'dipping within a longer uptrend');
+  if (m.rsi >= 70) parts.push('overbought');
+  else if (m.rsi <= 30) parts.push('oversold');
+  return parts.join(', ');
+}
+
+/** Why adviser reads are missing, from the errors the server recorded, in plain words. */
+export function adviceProblem(items) {
+  const errors = items.map((i) => i.adviceError).filter(Boolean);
+  if (!errors.length) return '';
+  const e = errors.join(' ');
+  if (/daily api limit/i.test(e)) return 'the free chart data limit for today is used up';
+  if (/rate limit/i.test(e)) return 'the free chart data allows 8 lookups a minute';
+  if (/api key|paid plan/i.test(e)) return 'the Twelve Data key was rejected';
+  return 'chart data is not available right now';
+}
+
 const listWords = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 /**
@@ -141,7 +169,10 @@ export function buildBrief(items, previous = {}, { nowMs = Date.now(), style = '
     }
     const missing = items.filter((i) => !i.quote).map((i) => i.symbol);
     if (missing.length) lines.push(`No price for ${missing.join(', ')}.`);
-    if (pending) lines.push(`Adviser still loading for ${pending}; ask again in a minute.`);
+    if (pending) {
+      const why = adviceProblem(items);
+      lines.push(`No adviser read yet for ${pending}${why ? ` (${why})` : ''}; ask again in a minute.`);
+    }
     lines.push('', 'Rule-based signals, not financial advice.');
     return { text: lines.join('\n'), verdicts };
   }
@@ -156,13 +187,19 @@ export function buildBrief(items, previous = {}, { nowMs = Date.now(), style = '
   if (changes.length) {
     s.push(`Adviser changes since your last brief: ${changes.map((c) => `${nameOf(c.item)} went from ${c.before} to ${c.after}`).join('; ')}.`);
   }
-  const buys = withVerdict('buy').map(nameOf);
-  const sells = withVerdict('sell').map(nameOf);
-  if (buys.length) s.push(`Leaning buy: ${listWords(buys)}.`);
-  if (sells.length) s.push(`Leaning sell: ${listWords(sells)}.`);
-  const holds = withVerdict('hold').length;
-  if (holds) s.push(`${holds === 1 ? 'One stock is' : `${holds} stocks are`} on hold.`);
-  if (pending) s.push(`The adviser is still loading ${pending === 1 ? 'one stock' : `${pending} stocks`}; ask again in a minute for the rest.`);
+  // The adviser's call for every stock, strongest first: buys, then sells, then holds.
+  const advised = ['buy', 'sell', 'hold'].flatMap(withVerdict);
+  if (advised.length) {
+    s.push(`Here is the adviser's advice. ${advised.map((i) => `${nameOf(i)}: ${VERDICT_WORDS[i.advice.verdict]}, ${shortReason(i.advice)}`).join('. ')}.`);
+    const top = advised.find((i) => i.advice.verdict !== 'hold');
+    if (top?.advice.entry) s.push(`For ${nameOf(top)}: ${top.advice.entry}`);
+  }
+  if (pending) {
+    const why = adviceProblem(items);
+    s.push(advised.length
+      ? `I couldn't get advice for ${pending === 1 ? 'one more stock' : `${pending} more stocks`} yet${why ? ` (${why})` : ''}. Ask again in a minute for the rest.`
+      : `I couldn't get the adviser's advice this time${why ? ` (${why})` : ''}. Ask again in a minute.`);
+  }
   const missing = items.filter((i) => !i.quote).map((i) => spell(i.symbol));
   if (missing.length) s.push(`I couldn't get a price for ${listWords(missing)}.`);
   s.push('These are rule-based signals, not financial advice.');
