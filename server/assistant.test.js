@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  buildBrief, formatAskAnswer, nyDate, parseSpokenQuery, pickSearchResult, shortName, tradedToday,
+  buildBrief, formatAskAnswer, nyDate, parseSpokenQuery, pickSearchResult, shortName, shortReason, tradedToday,
 } from './assistant.js';
 import { createRateLimiter } from './lib.js';
 import { handleApiRequest } from './api.js';
@@ -43,7 +43,12 @@ describe('pickSearchResult', () => {
 
 describe('spoken answers', () => {
   const q = (symbol, name, price, changePercent, time = Date.now()) => ({ symbol, name, price, change: (price * changePercent) / 100, changePercent, time });
-  const adv = (verdict, name) => ({ verdict, name, label: verdict, reasons: ['Price is above its 50-day average.'], entry: 'Buying in parts is reasonable here.' });
+  const METRICS = {
+    buy: { price: 110, sma50: 100, sma200: 90, rsi: 55 },
+    sell: { price: 80, sma50: 90, sma200: 100, rsi: 25 },
+    hold: { price: 110, sma50: 100, sma200: 120, rsi: 50 },
+  };
+  const adv = (verdict, name) => ({ verdict, name, label: verdict, reasons: ['Price is above its 50-day average.'], entry: 'Buying in parts is reasonable here.', metrics: METRICS[verdict] });
 
   it('shortens company names', () => {
     expect(shortName('Apple Inc', 'AAPL')).toBe('Apple');
@@ -67,7 +72,7 @@ describe('spoken answers', () => {
     { symbol: 'AAPL', quote: q('AAPL', 'Apple Inc', 200, 0.5), advice: adv('buy', 'Apple Inc') },
     { symbol: 'NVDA', quote: q('NVDA', 'NVIDIA Corp', 120, 4.2), advice: adv('hold', 'NVIDIA Corp') },
     { symbol: 'TSLA', quote: q('TSLA', 'Tesla Inc', 300, -3.1), advice: adv('sell', 'Tesla Inc') },
-    { symbol: 'MSFT', quote: q('MSFT', 'Microsoft Corp', 400, 0.1), advice: null },
+    { symbol: 'MSFT', quote: q('MSFT', 'Microsoft Corp', 400, 0.1), advice: null, adviceError: 'Rate limit reached, try again in a minute' },
     { symbol: 'XYZ', quote: null, advice: null },
   ];
 
@@ -77,11 +82,18 @@ describe('spoken answers', () => {
     expect(text).toMatch(/Big movers: NVIDIA is up 4\.2% at \$120\.00; Tesla is down 3\.1% at \$300\.00\./);
     expect(text).toMatch(/Apple went from hold to buy/);
     expect(text).not.toMatch(/NVIDIA went from/);
-    expect(text).toMatch(/Leaning buy: Apple\. Leaning sell: Tesla\. One stock is on hold\./);
-    expect(text).toMatch(/still loading one stock/);
+    expect(text).toMatch(/Here is the adviser's advice\. Apple: leaning buy, uptrend\. Tesla: leaning sell, downtrend, oversold\. NVIDIA: hold and wait, bouncing within a longer downtrend\./);
+    expect(text).toMatch(/For Apple: Buying in parts/);
+    expect(text).toMatch(/couldn't get advice for one more stock yet \(the free chart data allows 8 lookups a minute\)/);
     expect(text).toMatch(/couldn't get a price for X Y Z/);
     expect(text).not.toMatch(/market is closed/);
     expect(verdicts).toEqual({ AAPL: 'buy', NVDA: 'hold', TSLA: 'sell' });
+  });
+
+  it('says plainly when no advice could load', () => {
+    const none = [{ symbol: 'AAPL', quote: q('AAPL', 'Apple Inc', 200, 0.5), advice: null, adviceError: 'Daily API limit reached. Charts will be back tomorrow.' }];
+    expect(buildBrief(none).text).toMatch(/couldn't get the adviser's advice this time \(the free chart data limit for today is used up\)/);
+    expect(buildBrief(none, {}, { style: 'text' }).text).toMatch(/No adviser read yet for 1 \(the free chart data limit/);
   });
 
   it('writes a full text brief with arrows and signs', () => {
@@ -97,6 +109,16 @@ describe('spoken answers', () => {
     const stale = [{ symbol: 'AAPL', quote: q('AAPL', 'Apple Inc', 200, 0.5, Date.parse('2026-12-04T21:00:00Z')), advice: null }];
     expect(buildBrief(stale, {}, { nowMs: now }).text).toMatch(/market is closed today/);
     expect(buildBrief(stale, {}, { nowMs: now }).text).toMatch(/No big moves: all 1 of your stocks/);
+  });
+});
+
+describe('shortReason', () => {
+  it('names the trend and stretched momentum in a few words', () => {
+    expect(shortReason({ metrics: { price: 110, sma50: 100, sma200: 90, rsi: 75 } })).toBe('uptrend, overbought');
+    expect(shortReason({ metrics: { price: 90, sma50: 100, sma200: 110, rsi: 50 } })).toBe('downtrend');
+    expect(shortReason({ metrics: { price: 90, sma50: 100, sma200: 90, rsi: 50 } })).toBe('dipping within a longer uptrend');
+    expect(shortReason({ metrics: { price: 90, sma50: 100, sma200: null, rsi: 20 } })).toBe('downtrend, oversold');
+    expect(shortReason({ metrics: {} })).toBe('not enough history yet');
   });
 });
 

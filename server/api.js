@@ -370,7 +370,10 @@ async function briefRoute(request, url) {
   for (const item of items.slice(0, BRIEF_ADVICE_LIMIT)) {
     if (!item.quote) continue;
     const left = BRIEF_ADVICE_BUDGET_MS - (Date.now() - started);
-    item.advice = await advice(item.symbol, { maxWaitMs: Math.max(0, left) }).catch(() => null);
+    item.advice = await advice(item.symbol, { maxWaitMs: Math.max(0, left) }).catch((err) => {
+      item.adviceError = err?.message || 'failed';
+      return null;
+    });
   }
 
   const previous = stateKey ? JSON.parse((await redis(['GET', stateKey]).catch(() => null)) || '{}') : {};

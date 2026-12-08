@@ -53,9 +53,9 @@ If your phone shows **Add Action** instead (older iPhones, or Apple Intelligence
 
 **Try it**: say **"Hey Siri, give me stock advice and daily brief"**. You'll hear something like:
 
-> Here is your stock brief for Monday, December 8. Big movers: NVIDIA is up 4.2% at $120.00. Leaning buy: Microsoft and Apple. Leaning sell: Tesla. 2 stocks are on hold. These are rule-based signals, not financial advice.
+> Here is your stock brief for Monday, December 8. Big movers: NVIDIA is up 4.2% at $120.00. Here is the adviser's advice. Microsoft: leaning buy, uptrend. Tesla: leaning sell, downtrend. NVIDIA: hold and wait, uptrend, overbought. For Microsoft: The trend is up and not stretched. Buying in parts is reasonable here; recent support is near $327.52. These are rule-based signals, not financial advice.
 
-The first brief of the day can take up to 30 seconds while the adviser loads your stocks (the free chart data allows 8 lookups a minute). If it says some stocks are "still loading", ask again a minute later.
+The first brief of the day can take up to 30 seconds while the adviser loads your stocks (the free chart data allows 8 lookups a minute). If it says it couldn't get advice for some stocks, ask again a minute later.
 
 ## 2. "Check a stock"
 
