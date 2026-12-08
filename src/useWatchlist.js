@@ -1,22 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchSyncedList, saveSyncedList } from './api.js';
+import { initialList } from './watchlistState.js';
 
 const KEY = 'stock-viewer:watchlist';
 const SYNC_KEY = 'stock-viewer:sync-code';
-const DEFAULT = ['AAPL', 'MSFT', 'NVDA', 'TSLA', 'AMZN'];
-const VALID = /^[A-Z][A-Z0-9.-]{0,9}$/;
 const PULL_MS = 2 * 60_000;
 // Same alphabet as the server (no 0/O/1/I so codes are easy to type).
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-function parseList(raw) {
-  const out = [];
-  for (const part of String(raw ?? '').split(',')) {
-    const s = part.trim().toUpperCase();
-    if (VALID.test(s) && !out.includes(s)) out.push(s);
-  }
-  return out;
-}
 
 const storage = {
   get(key) {
@@ -48,30 +38,14 @@ export function formatSyncCode(raw) {
   return s.match(/.{1,4}/g)?.join('-') ?? '';
 }
 
-function readStored() {
-  try {
-    const saved = JSON.parse(storage.get(KEY));
-    if (Array.isArray(saved?.symbols)) return saved;
-  } catch {
-    /* broken storage */
-  }
-  return null;
+/** The list to show on launch: this device's last list, else ?list=…, else the defaults. */
+function load() {
+  return initialList(storage.get(KEY), window.location.search);
 }
 
-/**
- * Where the list comes from on load: the page address (?list=…), then this
- * browser's storage, then the defaults. With sync on, the server copy then wins.
- */
-function load() {
-  const fromUrl = parseList(new URLSearchParams(window.location.search).get('list'));
-  const stored = readStored();
-  const updatedAt = stored?.updatedAt ?? 0;
-  if (fromUrl.length) {
-    const selected = stored?.selected && fromUrl.includes(stored.selected) ? stored.selected : fromUrl[0];
-    return { symbols: fromUrl, selected, updatedAt };
-  }
-  if (stored) return { symbols: stored.symbols, selected: stored.selected ?? stored.symbols[0] ?? null, updatedAt };
-  return { symbols: DEFAULT, selected: DEFAULT[0], updatedAt: 0 };
+/** Ask the browser not to clear this site's storage (sync code and list) when space runs low. */
+function keepStorage() {
+  navigator.storage?.persist?.().catch(() => {});
 }
 
 function saveLocal(state) {
@@ -134,6 +108,7 @@ export function useWatchlist() {
   // While sync is on: pull now, every 2 minutes, and whenever the page comes back into view.
   useEffect(() => {
     if (!code) return undefined;
+    keepStorage();
     pull(code);
     const id = setInterval(() => document.visibilityState === 'visible' && pull(code), PULL_MS);
     const onVisible = () => document.visibilityState === 'visible' && pull(code);
