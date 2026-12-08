@@ -9,15 +9,23 @@
 //   GET /api/ask?q=apple            spoken-style answer for one stock: price + adviser (for Siri / Shortcuts)
 //   GET /api/brief?style=speech|text   watchlist brief for the X-Sync-Code list (for Siri / Shortcuts)
 //   GET /api/warm                   weekday-morning cron: pre-loads adviser data for lists that use the brief
+//   POST /api/mcp                   MCP server for Claude (tools: watchlist, quotes, advice, history, brief, add/remove)
+//   /api/oauth-*, /.well-known/oauth-*   OAuth sign-in for the MCP server (the person types their sync code)
 // API keys come from FINNHUB_API_KEY and TWELVE_DATA_API_KEY and never reach the browser.
 
 import {
-  ADVICE_SERIES, RANGES, computeSignals, normalizeSyncCode, parseSavedWatchlist, syncKey, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
+  ADVICE_SERIES, MAX_SYMBOLS, RANGES, computeSignals, normalizeSyncCode, parseSavedWatchlist, syncKey, createCache, createRateLimiter, normalizeSymbol, parseFinnhubQuote, parseSymbolList,
   parseTwelveSeries, SAMPLE_NAMES, sampleDaily, sampleDetails, sampleHistory, sampleQuote,
 } from './lib.js';
 import {
   BRIEF_ADVICE_LIMIT, DEFAULT_BRIEF_SYMBOLS, buildBrief, nyDate, formatAskAnswer, parseSpokenQuery, pickSearchResult,
 } from './assistant.js';
+import { ToolInputError, handleMcpMessage, summarizeHistory } from './mcp.js';
+import {
+  ACCESS_TOKEN_TTL_SECONDS, AUTH_CODE_TTL_SECONDS, REFRESH_TOKEN_TTL_SECONDS, SCOPE, allowedRedirect, authorizationServerMetadata,
+  errorPage, mcpUrl, parseAuthorizeParams, pkceMatches, protectedResourceMetadata, publicOrigin, randomToken, redirectBack,
+  signInPage, tokenKey, validClientId,
+} from './oauth.js';
 
 const keys = () => ({
   finnhub: process.env.FINNHUB_API_KEY?.trim() || '',
@@ -40,6 +48,12 @@ async function redis(command) {
   if (!cfg) {
     const [op, key, ...rest] = command;
     if (op === 'GET') return memoryStore.get(key) ?? null;
+    if (op === 'GETDEL') {
+      const value = memoryStore.get(key) ?? null;
+      memoryStore.delete(key);
+      return value;
+    }
+    if (op === 'DEL') return memoryStore.delete(key) ? 1 : 0;
     if (op === 'SADD') {
       const set = memoryStore.get(key) instanceof Set ? memoryStore.get(key) : new Set();
       rest.forEach((m) => set.add(m));
@@ -264,6 +278,9 @@ const json = (status, body, cdnSeconds = 0) =>
 
 /** The route name: "quotes" from /api/quotes, or from ?route=quotes (Vercel rewrite). */
 function routeOf(url) {
+  // OAuth discovery documents live under /.well-known/ (RFC 8414 / RFC 9728).
+  const wellKnown = url.pathname.match(/^\/\.well-known\/(oauth-protected-resource|oauth-authorization-server)(\/|$)/);
+  if (wellKnown) return wellKnown[1];
   const fromPath = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
   return fromPath || url.searchParams.get('route') || '';
 }
@@ -341,7 +358,10 @@ async function findSymbol(input) {
   if (!query) return null;
   const compact = normalizeSymbol(query.replace(/\s+/g, ''));
   if (!keys().finnhub) {
-    const samples = Object.entries(SAMPLE_NAMES).map(([symbol, description]) => ({ symbol, description }));
+    // Sample mode: only a name match counts ("ford" must not fall back to the first sample).
+    const samples = Object.entries(SAMPLE_NAMES)
+      .map(([symbol, description]) => ({ symbol, description }))
+      .filter((r) => r.description.toLowerCase().startsWith(query.toLowerCase()));
     return pickSearchResult(samples, query) ?? compact;
   }
   const found = await cache.get(`search:${query.toLowerCase()}`, 7 * 24 * 3_600_000, async () => {
@@ -447,6 +467,14 @@ async function briefRoute(request, url) {
     await redis(['SADD', BRIEF_LISTS_KEY, key]).catch(() => {});
   }
 
+  return text(200, await briefText(symbols, stateKey, style));
+}
+
+/**
+ * The brief for a list of symbols (shared by Siri's /api/brief and the MCP
+ * get_brief tool). stateKey, when set, remembers the verdicts to report changes.
+ */
+async function briefText(symbols, stateKey, style) {
   const quotes = await Promise.allSettled(symbols.map(quote));
   const items = symbols.map((symbol, i) => ({ symbol, quote: quotes[i].status === 'fulfilled' ? quotes[i].value : null, advice: null }));
   // One stock at a time so Twelve Data's 8-a-minute limit is respected; give up
@@ -464,16 +492,341 @@ async function briefRoute(request, url) {
   const previous = stateKey ? JSON.parse((await redis(['GET', stateKey]).catch(() => null)) || '{}') : {};
   const { text: body, verdicts } = buildBrief(items, previous, { style });
   if (stateKey) await redis(['SET', stateKey, JSON.stringify(verdicts), 'EX', String(LIST_TTL_SECONDS)]).catch(() => {});
-  return text(200, body);
+  return body;
 }
+
+// ---------- MCP server for Claude (an AI agent for the watchlist) ----------
+// Claude connects to POST /api/mcp as a custom connector. Each request carries a
+// token from the OAuth sign-in below, and the token stands for one synced list,
+// so the tools read and change exactly the list the website and Siri use.
+// Budget: the tools reuse the cached quote / advice / history / brief functions
+// above. A chat turn costs a few Finnhub calls; get_advice and get_price_history
+// cost at most 1 Twelve Data credit per stock (cached 6 h / per chart range).
+
+/** Read the synced list for a hashed list key. */
+async function readList(listKey) {
+  const raw = await redis(['GET', listKey]);
+  return raw ? JSON.parse(raw) : { symbols: [], updatedAt: 0 };
+}
+
+/** Save the list with a fresh updatedAt, so the website's sync picks it up (newest wins). */
+async function saveList(listKey, symbols) {
+  const saved = { symbols, updatedAt: Date.now() };
+  await redis(['SET', listKey, JSON.stringify(saved), 'EX', String(LIST_TTL_SECONDS)]);
+  return saved;
+}
+
+/** A ticker or company name -> a symbol with a live quote, or a ToolInputError. */
+async function resolveStock(input) {
+  const symbol = await findSymbol(String(input).slice(0, 80));
+  if (!symbol) throw new ToolInputError(`I couldn't find a stock called "${String(input).slice(0, 60)}".`);
+  try {
+    return { symbol, quote: await quote(symbol) };
+  } catch (err) {
+    if (err?.status === 404) throw new ToolInputError(`I couldn't find a stock called "${String(input).slice(0, 60)}".`);
+    return { symbol, quote: null, quoteError: err?.message || 'Price lookup failed' };
+  }
+}
+
+const sign = (n) => (n >= 0 ? `▲ +${n.toFixed(2)}%` : `▼ −${Math.abs(n).toFixed(2)}%`);
+const quoteLine = (q) => `${q.symbol} (${q.name || q.symbol}): $${q.price.toFixed(2)}, ${sign(q.changePercent)} today`;
+const quoteData = (q) => ({
+  symbol: q.symbol, name: q.name, price: q.price, change: q.change, changePercent: q.changePercent,
+  open: q.open, high: q.high, low: q.low, prevClose: q.prevClose, time: new Date(q.time).toISOString(),
+});
+const dataSource = () => (keys().finnhub ? 'live' : 'sample data (no API key set)');
+
+/** The tool implementations for one signed-in list. */
+function mcpTools(listKey) {
+  return {
+    async get_watchlist() {
+      const list = await readList(listKey);
+      if (!list.symbols.length) return { text: 'Your watchlist is empty.', data: { symbols: [], stocks: [] } };
+      const results = await Promise.allSettled(list.symbols.map(quote));
+      const stocks = list.symbols.map((symbol, i) => (results[i].status === 'fulfilled' ? quoteData(results[i].value) : { symbol, error: results[i].reason?.message || 'No price' }));
+      const lines = stocks.map((s) => (s.price != null ? quoteLine(s) : `${s.symbol}: no price right now`));
+      return {
+        text: `Your watchlist has ${stocks.length} stocks (prices: ${dataSource()}):\n${lines.join('\n')}`,
+        data: { symbols: list.symbols, stocks, updatedAt: list.updatedAt ? new Date(list.updatedAt).toISOString() : null },
+      };
+    },
+
+    async get_quote({ stocks }) {
+      const results = await Promise.allSettled(stocks.map(resolveStock));
+      const quotes = [];
+      const problems = [];
+      results.forEach((r, i) => {
+        if (r.status === 'fulfilled' && r.value.quote) quotes.push(quoteData(r.value.quote));
+        else problems.push(r.status === 'rejected' ? r.reason.message : `${r.value.symbol}: ${r.value.quoteError}`);
+      });
+      if (!quotes.length) throw new ToolInputError(problems.join(' ') || 'No prices found.');
+      const lines = quotes.map(quoteLine);
+      return { text: [...lines, ...problems].join('\n'), data: { quotes, problems, source: dataSource() } };
+    },
+
+    async get_advice({ stock }) {
+      const { symbol } = await resolveStock(stock);
+      const a = await advice(symbol, { maxWaitMs: 20_000 });
+      const text = [
+        `${a.name} (${symbol}): ${a.label}.`,
+        ...a.reasons,
+        a.entry,
+        'This is a rule-based signal, not financial advice.',
+      ].filter(Boolean).join('\n');
+      return { text, data: { symbol, name: a.name, verdict: a.verdict, label: a.label, reasons: a.reasons, entry: a.entry, metrics: a.metrics, source: a.source } };
+    },
+
+    async get_price_history({ stock, range = '1M' }) {
+      const { symbol } = await resolveStock(stock);
+      const h = await history(symbol, range);
+      const summary = summarizeHistory(symbol, range, h.points);
+      if (!summary) throw new ToolInputError(`No ${range} price history for ${symbol} right now.`);
+      const text = `${symbol} over ${range} (${summary.from} to ${summary.to}, New York time): $${summary.start} → $${summary.end} (${sign(summary.changePercent)}), high $${summary.high}, low $${summary.low}.`;
+      return { text, data: { ...summary, source: keys().twelve ? 'twelvedata' : 'sample' } };
+    },
+
+    async get_brief() {
+      const list = await readList(listKey);
+      if (!list.symbols.length) return { text: 'Your watchlist is empty, so there is nothing to brief.', data: { symbols: [] } };
+      await redis(['SADD', BRIEF_LISTS_KEY, listKey]).catch(() => {});
+      const body = await briefText(list.symbols, `${listKey}:brief`, 'text');
+      return { text: body, data: { symbols: list.symbols } };
+    },
+
+    async add_to_watchlist({ stocks }) {
+      const list = await readList(listKey);
+      const symbols = [...list.symbols];
+      const added = [];
+      const already = [];
+      const problems = [];
+      const results = await Promise.allSettled(stocks.map(resolveStock));
+      for (const r of results) {
+        if (r.status === 'rejected') { problems.push(r.reason.message); continue; }
+        const { symbol } = r.value;
+        if (symbols.includes(symbol)) { if (!already.includes(symbol)) already.push(symbol); continue; }
+        if (symbols.length >= MAX_SYMBOLS) { problems.push(`${symbol} not added: the watchlist is full (${MAX_SYMBOLS} stocks).`); continue; }
+        symbols.push(symbol);
+        added.push(symbol);
+      }
+      if (added.length) await saveList(listKey, symbols);
+      const parts = [];
+      if (added.length) parts.push(`Added ${added.join(', ')}.`);
+      if (already.length) parts.push(`Already on the list: ${already.join(', ')}.`);
+      parts.push(...problems);
+      parts.push(`Your watchlist now has ${symbols.length} stocks: ${symbols.join(', ') || 'none'}.`);
+      if (added.length) parts.push('The website shows the change within about two minutes (or on reload).');
+      return { text: parts.join(' '), data: { added, alreadyOnList: already, problems, symbols } };
+    },
+
+    async remove_from_watchlist({ stocks }) {
+      const list = await readList(listKey);
+      let symbols = [...list.symbols];
+      const removed = [];
+      const notOnList = [];
+      for (const input of stocks) {
+        let symbol = normalizeSymbol(String(input).trim().replace(/^\$/, ''));
+        if (!symbol || !symbols.includes(symbol)) symbol = await findSymbol(input).catch(() => null);
+        if (symbol && symbols.includes(symbol)) {
+          symbols = symbols.filter((s) => s !== symbol);
+          removed.push(symbol);
+        } else {
+          notOnList.push(String(input).slice(0, 60));
+        }
+      }
+      if (removed.length) await saveList(listKey, symbols);
+      const parts = [];
+      if (removed.length) parts.push(`Removed ${removed.join(', ')}.`);
+      if (notOnList.length) parts.push(`Not on the list: ${notOnList.join(', ')}.`);
+      parts.push(`Your watchlist now has ${symbols.length} stocks: ${symbols.join(', ') || 'none'}.`);
+      return { text: parts.join(' '), data: { removed, notOnList, symbols } };
+    },
+  };
+}
+
+/** Browsers send Origin; only our own pages, Claude and localhost may call the MCP endpoint. */
+function originAllowed(request, origin) {
+  const o = request.headers.get('origin');
+  if (!o) return true;
+  if (o === origin) return true;
+  try {
+    const { hostname, protocol } = new URL(o);
+    if (protocol === 'https:' && /(^|\.)(claude\.(ai|com)|anthropic\.com)$/.test(hostname)) return true;
+    return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The list key for a valid bearer token, or null. */
+async function listForToken(request) {
+  const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') || '');
+  if (!m || !syncAvailable()) return null;
+  const raw = await redis(['GET', await tokenKey('at', m[1])]).catch(() => null);
+  return raw ? JSON.parse(raw).listKey : null;
+}
+
+async function mcpRoute(request) {
+  const origin = publicOrigin(request);
+  if (request.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Use POST for MCP requests' }), { status: 405, headers: { Allow: 'POST', 'Content-Type': 'application/json' } });
+  }
+  if (!originAllowed(request, origin)) return json(403, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Origin not allowed' } });
+  const listKey = await listForToken(request);
+  if (!listKey) {
+    const hasToken = /^Bearer\s/i.test(request.headers.get('authorization') || '');
+    return new Response(JSON.stringify({ error: hasToken ? 'invalid_token' : 'unauthorized', error_description: 'Sign in with your sync code' }), {
+      status: 401,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'WWW-Authenticate': `Bearer resource_metadata="${origin}/api/oauth-protected-resource", scope="${SCOPE}"${hasToken ? ', error="invalid_token"' : ''}`,
+      },
+    });
+  }
+  let message;
+  try {
+    message = await request.json();
+  } catch {
+    return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: body must be JSON' } });
+  }
+  return handleMcpMessage(message, { tools: mcpTools(listKey), headers: request.headers });
+}
+
+// ---------- OAuth sign-in for the MCP server ----------
+const html = (status, body) =>
+  new Response(body, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'",
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
+const redirect = (location) => new Response(null, { status: 302, headers: { Location: location, 'Cache-Control': 'no-store' } });
+const oauthError = (error, description, status = 400) => json(status, { error, error_description: description });
+
+/** Wrong sync codes allowed per minute in one instance: slows down guessing. */
+const SIGN_IN_FAILS_PER_MINUTE = 10;
+let signInFails = { minute: 0, count: 0 };
+function tooManyFails() {
+  const minute = Math.floor(Date.now() / 60_000);
+  if (signInFails.minute !== minute) signInFails = { minute, count: 0 };
+  return signInFails.count >= SIGN_IN_FAILS_PER_MINUTE;
+}
+
+/** Form or JSON body -> URLSearchParams. */
+async function formParams(request) {
+  const body = await request.text();
+  if ((request.headers.get('content-type') || '').includes('application/json')) {
+    try { return new URLSearchParams(Object.entries(JSON.parse(body)).map(([k, v]) => [k, String(v)])); } catch { return new URLSearchParams(); }
+  }
+  return new URLSearchParams(body);
+}
+
+async function issueTokens(rec) {
+  const accessToken = randomToken('mcp_at_');
+  const refreshToken = randomToken('mcp_rt_');
+  const value = JSON.stringify({ listKey: rec.listKey, clientId: rec.clientId });
+  await redis(['SET', await tokenKey('at', accessToken), value, 'EX', String(ACCESS_TOKEN_TTL_SECONDS)]);
+  await redis(['SET', await tokenKey('rt', refreshToken), value, 'EX', String(REFRESH_TOKEN_TTL_SECONDS)]);
+  // Lists used from Claude get the same morning pre-load as the Siri brief.
+  await redis(['SADD', BRIEF_LISTS_KEY, rec.listKey]).catch(() => {});
+  return json(200, { access_token: accessToken, token_type: 'Bearer', expires_in: ACCESS_TOKEN_TTL_SECONDS, refresh_token: refreshToken, scope: SCOPE });
+}
+
+const OAUTH_ROUTES = {
+  'oauth-protected-resource': async (request) => json(200, protectedResourceMetadata(publicOrigin(request))),
+  'oauth-authorization-server': async (request) => json(200, authorizationServerMetadata(publicOrigin(request))),
+
+  // Dynamic Client Registration (RFC 7591). Nothing is stored: the only thing a
+  // client could register is where to send the person back, and only Claude's
+  // callback and loopback addresses are ever accepted (checked at sign-in too).
+  'oauth-register': async (request) => {
+    if (request.method !== 'POST') return oauthError('invalid_request', 'Use POST', 405);
+    const body = await request.json().catch(() => null);
+    const uris = body?.redirect_uris;
+    if (!Array.isArray(uris) || !uris.length || !uris.every(allowedRedirect)) {
+      return oauthError('invalid_redirect_uri', 'Only Claude redirect addresses are allowed');
+    }
+    return json(201, {
+      client_id: randomToken('mcp_client_', 18),
+      client_id_issued_at: Math.floor(Date.now() / 1000),
+      client_name: typeof body.client_name === 'string' ? body.client_name.slice(0, 100) : undefined,
+      redirect_uris: uris,
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    });
+  },
+
+  // The sign-in page (GET) and its form (POST).
+  'oauth-authorize': async (request, url) => {
+    const origin = publicOrigin(request);
+    const params = request.method === 'POST' ? await formParams(request) : url.searchParams;
+    const { p, error, redirect: canRedirect } = parseAuthorizeParams(params);
+    if (error && !canRedirect) return html(400, errorPage(error));
+    if (error) return redirect(redirectBack(p.redirectUri, { error: 'invalid_request', error_description: error, state: p.state, iss: origin }));
+    if (!syncAvailable()) return html(501, errorPage('Sync is not set up on this server, so there is no watchlist to connect. Set up Upstash Redis first (see the Vercel guide).'));
+    if (request.method === 'GET') return html(200, signInPage({ p, origin }));
+    if (request.method !== 'POST') return html(405, errorPage('Method not allowed'));
+
+    if (tooManyFails()) return html(429, signInPage({ p, origin, error: 'Too many tries. Wait a minute and try again.' }));
+    const code = normalizeSyncCode(params.get('sync_code'));
+    const listKey = code ? await syncKey(code) : null;
+    const saved = listKey ? await redis(['GET', listKey]) : null;
+    if (!saved) {
+      signInFails.count += 1;
+      return html(401, signInPage({ p, origin, error: "That sync code doesn't match a watchlist. Copy it again from the website's Sync panel." }));
+    }
+    const authCode = randomToken('mcp_code_');
+    const rec = { listKey, clientId: p.clientId, redirectUri: p.redirectUri, challenge: p.challenge, resource: p.resource };
+    await redis(['SET', await tokenKey('code', authCode), JSON.stringify(rec), 'EX', String(AUTH_CODE_TTL_SECONDS)]);
+    return redirect(redirectBack(p.redirectUri, { code: authCode, state: p.state, iss: origin }));
+  },
+
+  'oauth-token': async (request) => {
+    if (request.method !== 'POST') return oauthError('invalid_request', 'Use POST', 405);
+    if (!syncAvailable()) return oauthError('temporarily_unavailable', 'Sync is not set up on this server', 503);
+    const params = await formParams(request);
+    const grant = params.get('grant_type');
+    const clientId = params.get('client_id');
+    if (grant === 'authorization_code') {
+      const code = params.get('code') || '';
+      const raw = code ? await redis(['GETDEL', await tokenKey('code', code)]) : null;
+      const rec = raw ? JSON.parse(raw) : null;
+      if (!rec) return oauthError('invalid_grant', 'The sign-in code is unknown, used or expired');
+      if (clientId && clientId !== rec.clientId) return oauthError('invalid_grant', 'The sign-in code belongs to another client');
+      if (params.get('redirect_uri') && params.get('redirect_uri') !== rec.redirectUri) return oauthError('invalid_grant', 'redirect_uri does not match');
+      if (!(await pkceMatches(params.get('code_verifier'), rec.challenge))) return oauthError('invalid_grant', 'PKCE check failed');
+      const resource = params.get('resource');
+      if (resource && resource.replace(/\/$/, '') !== mcpUrl(publicOrigin(request))) return oauthError('invalid_target', 'Unknown resource');
+      return issueTokens(rec);
+    }
+    if (grant === 'refresh_token') {
+      const token = params.get('refresh_token') || '';
+      // Refresh tokens are single use: each refresh hands out a new one.
+      const raw = token ? await redis(['GETDEL', await tokenKey('rt', token)]) : null;
+      const rec = raw ? JSON.parse(raw) : null;
+      if (!rec) return oauthError('invalid_grant', 'The refresh token is unknown, used or expired');
+      if (clientId && validClientId(clientId) && clientId !== rec.clientId) return oauthError('invalid_grant', 'The refresh token belongs to another client');
+      return issueTokens(rec);
+    }
+    return oauthError('unsupported_grant_type', 'Use authorization_code or refresh_token');
+  },
+};
 
 /** Web-standard request handler for every /api/* route. */
 export async function handleApiRequest(request) {
   const url = new URL(request.url);
   try {
-    if (routeOf(url) === 'watchlist') return await watchlistRoute(request);
-    if (routeOf(url) === 'brief') return await briefRoute(request, url);
-    if (routeOf(url) === 'warm') return await warmRoute();
+    const name = routeOf(url);
+    if (name === 'mcp') return await mcpRoute(request);
+    if (OAUTH_ROUTES[name]) return await OAUTH_ROUTES[name](request, url);
+    if (name === 'watchlist') return await watchlistRoute(request);
+    if (name === 'brief') return await briefRoute(request, url);
+    if (name === 'warm') return await warmRoute();
     if (request.method !== 'GET') return json(405, { error: 'Method not allowed' });
     return await route(url);
   } catch (err) {

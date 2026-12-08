@@ -17,6 +17,7 @@ flowchart LR
   subgraph Devices["Your devices"]
     B["Browser: phone or computer<br/>React page"]
   end
+  C["Claude (web, Mac, iPhone)<br/>AI agent via MCP"]
   subgraph Vercel
     P["Static page<br/>(dist/)"]
     F["API function<br/>api/index.js<br/>holds the API keys"]
@@ -28,6 +29,7 @@ flowchart LR
 
   B -- "loads page" --> P
   B -- "/api/..." --> F
+  C -- "/api/mcp (signed in)" --> F
   F --> FH
   F --> TD
   F -- "sync code (hashed)" --> R
@@ -77,6 +79,8 @@ The app has three layers: the page (React), the API handler shared by every envi
 | `/api/watchlist` | Saved watchlist for a sync code (GET / PUT) | Upstash Redis |
 | `/api/ask?q=apple` | One stock's price and adviser read as a sentence for Siri | Finnhub (search, quote), Twelve Data |
 | `/api/brief` | Watchlist brief for Siri or a notification: big movers, adviser calls and changes | Finnhub, Twelve Data, Upstash Redis |
+| `/api/mcp` | MCP server for Claude: tools to read the watchlist, prices, adviser, history and brief, and to add or remove stocks | Everything above |
+| `/api/oauth-*`, `/.well-known/oauth-*` | Sign-in for the MCP server: you type your sync code, Claude gets a token for your list | Upstash Redis |
 
 **Files**
 
@@ -95,6 +99,8 @@ The app has three layers: the page (React), the API handler shared by every envi
 | `server/api.js` | All `/api` routes, caching, provider calls, connection checks |
 | `server/lib.js` | Parsing, cache, rate limiter, sample data |
 | `server/assistant.js` | Siri answers: stock names to tickers, spoken replies, the daily brief |
+| `server/mcp.js` | MCP protocol: the tool list and the JSON-RPC handler |
+| `server/oauth.js` | MCP sign-in: discovery documents, sync-code sign-in page, PKCE, tokens |
 | `api/index.js` | Vercel entry point |
 | `server/index.js` | Local server for `npm run dev` and `npm start` |
 | `vercel.json` | Build settings and the `/api` rewrite |
@@ -116,6 +122,10 @@ A total of +2 or more shows **Leaning buy**, −2 or less **Leaning sell**, anyt
 ## Siri: stock advice and daily brief
 
 Two Apple Shortcuts call the app: "Hey Siri, give me stock advice and daily brief" reads the brief of your synced watchlist aloud, and "Hey Siri, my stock advisor" asks for a name ("Apple") and reads its price and adviser call. A weekday Shortcuts automation shows the brief as a notification after the market opens. Setup: [Siri shortcuts guide](siri-shortcuts-guide.md).
+
+## Claude as an AI agent (MCP)
+
+The app is also an MCP server at `/api/mcp`. Added to Claude as a custom connector, it lets you ask and command in plain language ("add AMD", "which of my stocks fell most this week?"), typed or dictated, on the web, Mac or iPhone. Claude is the agent and picks the tools; the app only runs them, so no paid AI key is needed. Sign-in uses your sync code, and the tools change the same synced list as the website and Siri. Explainer and setup: [MCP agent guide](mcp-agent-guide.md).
 
 ## Sync across devices
 

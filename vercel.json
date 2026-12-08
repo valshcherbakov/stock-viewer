@@ -8,6 +8,10 @@
     "api/index.js": { "maxDuration": 300 }
   },
   "rewrites": [
+    { "source": "/.well-known/oauth-protected-resource/:path*", "destination": "/api?route=oauth-protected-resource" },
+    { "source": "/.well-known/oauth-protected-resource", "destination": "/api?route=oauth-protected-resource" },
+    { "source": "/.well-known/oauth-authorization-server/:path*", "destination": "/api?route=oauth-authorization-server" },
+    { "source": "/.well-known/oauth-authorization-server", "destination": "/api?route=oauth-authorization-server" },
     { "source": "/api/:route", "destination": "/api?route=:route" }
   ],
   "crons": [
