@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT, initialList, parseList, parseStored } from './watchlistState.js';
+import { DEFAULT, initialList, parseList, parseStored, reconcile } from './watchlistState.js';
 
 const saved = (symbols, updatedAt = 1000, selected = symbols[0]) => JSON.stringify({ symbols, selected, updatedAt });
 
 describe('initialList', () => {
   it('uses the list saved on this device over the page address', () => {
     const s = initialList(saved(['GOOG', 'META', 'AMD'], 5000, 'META'), '?list=AAPL,MSFT');
-    expect(s).toEqual({ symbols: ['GOOG', 'META', 'AMD'], selected: 'META', updatedAt: 5000 });
+    expect(s).toEqual({ symbols: ['GOOG', 'META', 'AMD'], selected: 'META', updatedAt: 5000, dirty: false });
   });
 
   it('keeps an empty saved list instead of falling back to defaults', () => {
@@ -14,11 +14,11 @@ describe('initialList', () => {
   });
 
   it('uses the page address when nothing is saved, marked as oldest', () => {
-    expect(initialList(null, '?list=goog,meta')).toEqual({ symbols: ['GOOG', 'META'], selected: 'GOOG', updatedAt: 0 });
+    expect(initialList(null, '?list=goog,meta')).toEqual({ symbols: ['GOOG', 'META'], selected: 'GOOG', updatedAt: 0, dirty: false });
   });
 
   it('falls back to defaults with updatedAt 0 so a synced list wins', () => {
-    expect(initialList(null, '')).toEqual({ symbols: DEFAULT, selected: DEFAULT[0], updatedAt: 0 });
+    expect(initialList(null, '')).toEqual({ symbols: DEFAULT, selected: DEFAULT[0], updatedAt: 0, dirty: false });
     expect(initialList('not json', '?list=')).toMatchObject({ symbols: DEFAULT, updatedAt: 0 });
   });
 });
@@ -29,7 +29,9 @@ describe('parseStored', () => {
       symbols: ['AAPL'],
       selected: 'AAPL',
       updatedAt: 7,
+      dirty: false,
     });
+    expect(parseStored(JSON.stringify({ symbols: ['AAPL'], updatedAt: 7, dirty: true })).dirty).toBe(true);
     expect(parseStored('{}')).toBeNull();
   });
 });
@@ -37,5 +39,31 @@ describe('parseStored', () => {
 describe('parseList', () => {
   it('uppercases, trims and removes duplicates', () => {
     expect(parseList(' aapl, msft,AAPL,,brk.b ')).toEqual(['AAPL', 'MSFT', 'BRK.B']);
+  });
+});
+
+describe('reconcile', () => {
+  const local = (symbols, updatedAt, dirty = false) => ({ symbols, selected: symbols[0], updatedAt, dirty });
+
+  it('takes the server copy even when this device\'s clock stamped its old list later', () => {
+    // An old list saved on a device whose clock ran ahead must not beat the server's list.
+    expect(reconcile(local(['AAPL'], 9_999_999_999_999), { symbols: ['AAPL', 'MSFT'], updatedAt: 2000 })).toBe('take');
+  });
+
+  it('takes the server copy over a list loaded from defaults or an old link', () => {
+    expect(reconcile(local(DEFAULT, 0), { symbols: ['GOOG'], updatedAt: 2000 })).toBe('take');
+  });
+
+  it('uploads a change this device has not saved to the server yet', () => {
+    expect(reconcile(local(['AAPL', 'NVDA'], 1000, true), { symbols: ['AAPL'], updatedAt: 2000 })).toBe('push');
+  });
+
+  it('uploads when the server has no list for the code', () => {
+    expect(reconcile(local(['AAPL'], 0), { symbols: null, updatedAt: 0 })).toBe('push');
+  });
+
+  it('does nothing when both already match', () => {
+    expect(reconcile(local(['AAPL', 'MSFT'], 2000), { symbols: ['AAPL', 'MSFT'], updatedAt: 2000 })).toBe('same');
+    expect(reconcile(local(['AAPL', 'MSFT'], 1000), { symbols: ['AAPL', 'MSFT'], updatedAt: 2000 })).toBe('take');
   });
 });

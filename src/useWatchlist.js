@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchSyncedList, saveSyncedList } from './api.js';
-import { initialList } from './watchlistState.js';
+import { initialList, reconcile } from './watchlistState.js';
 
 const KEY = 'stock-viewer:watchlist';
 const SYNC_KEY = 'stock-viewer:sync-code';
@@ -38,7 +38,8 @@ export function formatSyncCode(raw) {
   return s.match(/.{1,4}/g)?.join('-') ?? '';
 }
 
-/** The list to show on launch: this device's last list, else ?list=…, else the defaults. */
+/** The list to show on launch: this device's last list, else ?list=…, else the defaults.
+ * With a sync code, the server's copy replaces it as soon as it arrives. */
 function load() {
   return initialList(storage.get(KEY), window.location.search);
 }
@@ -70,31 +71,43 @@ export function useWatchlist() {
 
   useEffect(() => saveLocal(state), [state]);
 
-  const push = useCallback(async (c, symbols, updatedAt) => {
+  /** Upload a list; the server stamps it with its own clock, and we keep that stamp. */
+  const push = useCallback(async (c, symbols) => {
     setSync((s) => ({ ...s, status: 'syncing' }));
     try {
-      await saveSyncedList(c, symbols, updatedAt);
+      const saved = await saveSyncedList(c, symbols);
+      // Mark it confirmed, unless the list changed again while this upload ran.
+      setState((s) => (s.symbols === symbols ? { ...s, updatedAt: saved.updatedAt, dirty: false } : s));
       setSync({ status: 'synced', error: null, at: Date.now() });
     } catch (err) {
       setSync({ status: 'error', error: err.message, at: null });
     }
   }, []);
 
-  /** Fetch the server copy; take it if newer, upload ours if the server has none or older. */
+  /**
+   * Fetch the server copy and show it. Upload ours instead only when this device has an
+   * unsaved change or the server has no list for the code (see reconcile).
+   */
   const pull = useCallback(
-    async (c, { preferServer = false } = {}) => {
+    async (c) => {
       try {
         const remote = await fetchSyncedList(c);
         const local = stateRef.current;
-        if (remote.symbols && (preferServer || remote.updatedAt > local.updatedAt)) {
-          setState((s) => ({
-            symbols: remote.symbols,
-            selected: remote.symbols.includes(s.selected) ? s.selected : remote.symbols[0] ?? null,
-            updatedAt: remote.updatedAt,
-          }));
+        const action = reconcile(local, remote);
+        if (action === 'take') {
+          setState((s) =>
+            s.dirty
+              ? s // the user changed the list while we were fetching; that change uploads next
+              : {
+                  symbols: remote.symbols,
+                  selected: remote.symbols.includes(s.selected) ? s.selected : remote.symbols[0] ?? null,
+                  updatedAt: remote.updatedAt,
+                  dirty: false,
+                },
+          );
           setSync({ status: 'synced', error: null, at: Date.now() });
-        } else if (!remote.symbols || remote.updatedAt < local.updatedAt) {
-          await push(c, local.symbols, local.updatedAt || Date.now());
+        } else if (action === 'push') {
+          await push(c, local.symbols);
         } else {
           setSync({ status: 'synced', error: null, at: Date.now() });
         }
@@ -124,9 +137,11 @@ export function useWatchlist() {
     const prev = stateRef.current;
     const next = fn(prev);
     if (next === prev) return;
-    const stamped = { ...next, updatedAt: Date.now() };
-    setState(stamped);
-    if (code && stamped.symbols !== prev.symbols) push(code, stamped.symbols, stamped.updatedAt);
+    const listChanged = next.symbols !== prev.symbols;
+    const marked = { ...next, dirty: Boolean(code) && (prev.dirty || listChanged) };
+    stateRef.current = marked;
+    setState(marked);
+    if (code && listChanged) push(code, marked.symbols);
   };
 
   return {
@@ -147,10 +162,7 @@ export function useWatchlist() {
         const c = newSyncCode();
         storage.set(SYNC_KEY, c);
         setSync({ status: 'syncing', error: null, at: null });
-        const local = stateRef.current;
-        const updatedAt = Date.now();
-        setState({ ...local, updatedAt });
-        push(c, local.symbols, updatedAt).then(() => setCode(c));
+        push(c, stateRef.current.symbols).then(() => setCode(c));
       },
       /** Join an existing code from another device; its saved list replaces this one. */
       join: async (raw) => {
@@ -166,6 +178,7 @@ export function useWatchlist() {
           symbols: remote.symbols,
           selected: remote.symbols.includes(s.selected) ? s.selected : remote.symbols[0] ?? null,
           updatedAt: remote.updatedAt,
+          dirty: false,
         }));
         setSync({ status: 'synced', error: null, at: Date.now() });
         setCode(c);
@@ -173,6 +186,7 @@ export function useWatchlist() {
       /** Stop syncing on this device; keeps the current list here. */
       leave: () => {
         storage.set(SYNC_KEY, null);
+        setState((s) => ({ ...s, dirty: false }));
         setCode(null);
         setSync({ status: 'off', error: null, at: null });
       },
