@@ -76,7 +76,18 @@ export function formatAskAnswer({ symbol, quote, advice }, { detail = false } = 
   } else {
     parts.push(`${name}, ${spell(symbol)}.`);
   }
-  if (advice) {
+  if (advice?.overall) {
+    // Full read (/api/advice shape): overall lean, then what it rests on.
+    const { overall, trend, fundamentals } = advice;
+    parts.push(`The adviser says ${VERDICT_WORDS[overall.verdict]} overall.${overall.summary ? ` ${overall.summary}` : ''}`);
+    if (detail) {
+      if (trend) parts.push(...trend.reasons);
+      for (const p of fundamentals?.parts ?? []) parts.push(p.summary);
+    }
+    if (fundamentals?.earningsSoon) parts.push(fundamentals.earningsSoon.note);
+    if (trend?.entry) parts.push(trend.entry);
+    else if (!trend) parts.push('The price trend read is missing right now; ask again in a minute.');
+  } else if (advice) {
     parts.push(`The adviser says ${VERDICT_WORDS[advice.verdict] || advice.label}.`);
     if (detail) parts.push(...(advice.reasons || []));
     if (advice.entry) parts.push(advice.entry);

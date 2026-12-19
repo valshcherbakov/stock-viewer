@@ -251,7 +251,8 @@ describe('MCP server end to end (sample data, in-memory store)', () => {
     const q = await tool('get_quote', { stocks: ['apple', 'AMZN'] });
     expect(q.structuredContent.quotes.map((x) => x.symbol)).toEqual(['AAPL', 'AMZN']);
     const a = await tool('get_advice', { stock: 'NVDA' });
-    expect(['buy', 'hold', 'sell']).toContain(a.structuredContent.verdict);
+    expect(['buy', 'hold', 'sell']).toContain(a.structuredContent.overall.verdict);
+    expect(a.content[0].text).toMatch(/Valuation:/);
     expect(a.content[0].text).toMatch(/not financial advice/);
     const h = await tool('get_price_history', { stock: 'AAPL', range: '1W' });
     expect(h.structuredContent).toMatchObject({ symbol: 'AAPL', range: '1W' });
