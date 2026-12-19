@@ -22,7 +22,7 @@ export const INSTRUCTIONS = [
   "Tools for the user's personal stock watchlist (the same list as their Stock Viewer website and Siri brief).",
   'Stocks can be given by ticker (AAPL) or company name (Apple); the tools look names up.',
   'Changes made with add_to_watchlist / remove_from_watchlist show up on the website within about two minutes.',
-  'The adviser is a free rule-based signal (moving averages, RSI, 52-week range), not financial advice: say so when you pass on a buy/hold/sell read.',
+  'The adviser is a free rule-based signal (price trend: moving averages, RSI, 52-week range; plus earnings vs estimates, P/E valuation, analyst ratings and keyword-scored news headlines), not financial advice: say so when you pass on a buy/hold/sell read.',
   'Chart data is limited to 8 lookups a minute, so prefer get_quote for prices and call get_advice or get_price_history only for the stocks the user asks about.',
 ].join(' ');
 
@@ -59,7 +59,7 @@ export const TOOLS = [
     name: 'get_advice',
     title: 'Get the adviser read',
     description:
-      'The rule-based adviser read for one stock: leaning buy / hold / leaning sell, with reasons (50- and 200-day averages, 14-day RSI, 52-week range) and an entry note. Not financial advice.',
+      'The rule-based adviser read for one stock: an overall leaning buy / hold / leaning sell built from the price trend (50- and 200-day averages, 14-day RSI, 52-week range) and the business (earnings vs analyst estimates and growth, P/E valuation, analyst ratings, the past week\'s news headlines), with reasons, the next earnings date when it is close, and an entry note. Not financial advice.',
     inputSchema: {
       type: 'object',
       properties: { stock: { type: 'string', description: 'Ticker or company name, e.g. "NVDA" or "Nvidia".' } },

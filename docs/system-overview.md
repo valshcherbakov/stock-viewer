@@ -22,7 +22,7 @@ flowchart LR
     P["Static page<br/>(dist/)"]
     F["API function<br/>api/index.js<br/>holds the API keys"]
   end
-  FH["Finnhub<br/>prices, names, 52-week range"]
+  FH["Finnhub<br/>prices, names, 52-week range,<br/>earnings, ratings, news"]
   TD["Twelve Data<br/>charts, sparklines, daily history"]
   R["Upstash Redis<br/>synced watchlist"]
   GH["GitHub<br/>code, CI"]
@@ -60,6 +60,7 @@ After that, each part refreshes on its own timer:
 | Detail chart, 1D | when opened | 5 min | Twelve Data |
 | Detail chart, 1W / 1M / 1Y | when opened | 1 h / 6 h / 12 h | Twelve Data |
 | Company name, 52-week range | when opened | 12 to 24 h | Finnhub |
+| Adviser: earnings, valuation, analyst ratings / news | when the button is pressed | 12 h / 30 min | Finnhub |
 
 If a request fails (for example, a rate limit), the browser keeps showing the last good data and tries again after 30 s.
 
@@ -75,7 +76,7 @@ The app has three layers: the page (React), the API handler shared by every envi
 | `/api/quotes?symbols=AAPL,MSFT` | Price, change, open, high, low, previous close, company name | Finnhub |
 | `/api/details?symbol=AAPL` | Company name, 52-week high and low | Finnhub |
 | `/api/history?symbol=AAPL&range=1D` | Price points for 1D, 1W, 1M or 1Y, plus today's volume | Twelve Data |
-| `/api/advice?symbol=AAPL` | Financial adviser read: Leaning buy / Hold / Leaning sell, reasons, when to enter | Twelve Data daily closes + Finnhub, then fixed rules in `server/lib.js` |
+| `/api/advice?symbol=AAPL` | Financial adviser read: overall Leaning buy / Hold / Leaning sell, then price trend, earnings, valuation, analysts and news, and when to enter | Twelve Data daily closes + Finnhub metrics, earnings, calendar, ratings and news, then fixed rules in `server/lib.js` and `server/fundamentals.js` |
 | `/api/watchlist` | Saved watchlist for a sync code (GET / PUT) | Upstash Redis |
 | `/api/ask?q=apple` | One stock's price and adviser read as a sentence for Siri | Finnhub (search, quote), Twelve Data |
 | `/api/brief` | Watchlist brief for Siri or a notification: big movers, adviser calls and changes | Finnhub, Twelve Data, Upstash Redis |
@@ -117,7 +118,18 @@ The adviser uses no AI. Finnhub and Twelve Data supply real prices, and fixed ru
 | 50-day average above / below the 200-day | +1 / −1 |
 | RSI below 30 (oversold) / above 70 (overbought) | +1 / −1 |
 
-A total of +2 or more shows **Leaning buy**, −2 or less **Leaning sell**, anything else **Hold / wait**. The "When to enter" tip uses the 50-day average and recent 20-day support. It reads only the price chart, not news or earnings, and is not financial advice. Cost: 1 Twelve Data call per stock per 6 hours, only when the button is pressed.
+Those three make the **price trend** (+2 or more is up, −2 or less is down). On top of it, four free Finnhub reads describe the business. Each one counts +1, 0 or −1:
+
+| Part | +1 when | −1 when |
+| --- | --- | --- |
+| Earnings | Beat analyst estimates in at least 3 of the last 4 quarters, and/or earnings per share grew 10% or more in a year | Missed in most quarters, and/or earnings per share fell 10% or more |
+| Valuation | P/E under 15 (cheap next to the market's typical 20 to 25) | Losing money, or P/E over 30 without fast enough growth to back it |
+| Analysts | 60% or more of analysts rate it a buy | 30% or more rate it a sell |
+| News | Past week's headlines clearly lean upbeat (by keywords such as "beats", "upgrade") | Clearly lean worrying ("misses", "lawsuit", "downgrade") |
+
+The **overall** read adds everything up: +3 or more is **Leaning buy**, −3 or less **Leaning sell**, anything else **Hold / wait**. So a rising chart alone is no longer enough for a buy: the business has to agree, or at least not argue against it. When an earnings report is due within 14 days, the panel warns that the price can jump either way that day. The "When to enter" tip still comes from the chart (50-day average and 20-day support). The news tone is a keyword count, not a reading of the articles, and none of this is financial advice.
+
+Cost: 1 Twelve Data call per stock per 6 hours for the chart, and at most 5 Finnhub calls per stock (earnings, calendar and ratings cached 12 hours, news 30 minutes), only when the button is pressed, Siri's "my stock advisor" asks, or Claude calls `get_advice`. The morning brief stays chart-only, so it never spends ~100 Finnhub calls on a 20-stock list.
 
 ## Siri: stock advice and daily brief
 

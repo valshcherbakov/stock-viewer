@@ -4,7 +4,7 @@
 //   GET /api/quotes?symbols=A,B     latest quotes (Finnhub)
 //   GET /api/details?symbol=A       company name and 52-week range (Finnhub)
 //   GET /api/history?symbol=A&range=1D|1W|1M|1Y   price history (Twelve Data)
-//   GET /api/advice?symbol=A       rule-based buy/hold/sell read (trend, RSI, 52-week range)
+//   GET /api/advice?symbol=A       rule-based buy/hold/sell read: price trend + earnings, valuation, analysts, news
 //   GET|PUT /api/watchlist          synced watchlist for the X-Sync-Code header (Upstash Redis)
 //   GET /api/ask?q=apple            spoken-style answer for one stock: price + adviser (for Siri / Shortcuts)
 //   GET /api/brief?style=speech|text   watchlist brief for the X-Sync-Code list (for Siri / Shortcuts)
@@ -20,6 +20,9 @@ import {
 import {
   BRIEF_ADVICE_LIMIT, DEFAULT_BRIEF_SYMBOLS, buildBrief, nyDate, formatAskAnswer, parseSpokenQuery, pickSearchResult,
 } from './assistant.js';
+import {
+  combineAdvice, computeFundamentals, parseEarnings, parseNews, parseNextEarnings, parseRecommendation, sampleFundamentalInputs,
+} from './fundamentals.js';
 import { ToolInputError, handleMcpMessage, summarizeHistory } from './mcp.js';
 import {
   ACCESS_TOKEN_TTL_SECONDS, AUTH_CODE_TTL_SECONDS, REFRESH_TOKEN_TTL_SECONDS, SCOPE, allowedRedirect, authorizationServerMetadata,
@@ -136,15 +139,72 @@ async function quote(symbol) {
   });
 }
 
+/** Finnhub's basic financials (52-week range, P/E, growth, margins), cached 12 h. */
+function metrics(symbol) {
+  return cache.get(`metric:${symbol}`, 12 * 3_600_000, async () => (await finnhub('stock/metric', { symbol, metric: 'all' }))?.metric ?? null);
+}
+
 async function details(symbol) {
   if (!keys().finnhub) return sampleDetails(symbol);
   return cache.get(`details:${symbol}`, 12 * 3_600_000, async () => {
     const [name, m] = await Promise.all([
       companyName(symbol).catch(() => symbol),
-      finnhub('stock/metric', { symbol, metric: 'all' }).catch(() => null),
+      metrics(symbol).catch(() => null),
     ]);
-    return { symbol, name, week52High: m?.metric?.['52WeekHigh'] ?? null, week52Low: m?.metric?.['52WeekLow'] ?? null };
+    return { symbol, name, week52High: m?.['52WeekHigh'] ?? null, week52Low: m?.['52WeekLow'] ?? null };
   });
+}
+
+// ---------- Fundamentals for the adviser: earnings, valuation, analysts, news ----------
+// All free Finnhub endpoints. Cost per stock when the adviser opens: the metric
+// call (shared with details), plus earnings, earnings calendar and analyst ratings
+// (each cached 12 h) and company news (cached 30 min). So at most 5 Finnhub calls
+// per stock, usually 1, out of ~60 a minute. Only on demand (adviser button,
+// Siri ask, Claude's get_advice); the brief and the cron don't call these.
+const FUNDAMENTALS_TTL_MS = 12 * 3_600_000;
+const NEWS_TTL_MS = 30 * 60_000;
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+async function fundamentals(symbol) {
+  const now = Date.now();
+  if (!keys().finnhub) return { ...computeFundamentals({ ...sampleFundamentalInputs(symbol, now), nowMs: now }), source: 'sample' };
+  const soft = (p) => p.catch(() => null);
+  const [metric, earnings, nextEarnings, recommendation, news] = await Promise.all([
+    soft(metrics(symbol)),
+    soft(cache.get(`earnings:${symbol}`, FUNDAMENTALS_TTL_MS, async () => parseEarnings(await finnhub('stock/earnings', { symbol })))),
+    soft(cache.get(`nextEarnings:${symbol}`, FUNDAMENTALS_TTL_MS, async () => {
+      const today = nyDate(now);
+      return parseNextEarnings(await finnhub('calendar/earnings', { symbol, from: today, to: isoDay(now + 90 * 86_400_000) }), today);
+    })),
+    soft(cache.get(`recommendation:${symbol}`, FUNDAMENTALS_TTL_MS, async () => parseRecommendation(await finnhub('stock/recommendation', { symbol })))),
+    soft(cache.get(`news:${symbol}`, NEWS_TTL_MS, async () => parseNews(await finnhub('company-news', { symbol, from: isoDay(now - 7 * 86_400_000), to: isoDay(now) })))),
+  ]);
+  const f = computeFundamentals({ metric, earnings: earnings ?? [], nextEarnings, recommendation, news: news ?? [], nowMs: now });
+  // News failing alone still leaves the "no news" part, so only call it missing data when nothing came back.
+  const nothing = !metric && !earnings?.length && !recommendation && !news;
+  return { ...f, source: nothing ? 'unavailable' : 'finnhub' };
+}
+
+/**
+ * The full adviser read: price trend (Twelve Data) plus earnings, valuation,
+ * analysts and news (Finnhub), and an overall lean from both. When the chart data
+ * is out of credits, the fundamentals still come back, with trendError set.
+ */
+async function fullAdvice(symbol, limitOpts) {
+  const [t, f] = await Promise.allSettled([advice(symbol, limitOpts), fundamentals(symbol)]);
+  const trend = t.status === 'fulfilled' ? t.value : null;
+  const funda = f.status === 'fulfilled' ? f.value : null;
+  if (!trend && !funda?.parts.length) throw t.reason;
+  const overall = combineAdvice(trend, funda);
+  const name = trend?.name ?? (await quote(symbol).catch(() => null))?.name ?? symbol;
+  return {
+    symbol, name,
+    overall,
+    trend: trend ? { verdict: trend.verdict, label: trend.label, score: trend.score, reasons: trend.reasons, entry: trend.entry, metrics: trend.metrics, source: trend.source } : null,
+    trendError: trend ? null : (t.reason?.message || 'Chart data unavailable'),
+    fundamentals: funda,
+    asOf: Date.now(),
+  };
 }
 
 // Last time a Twelve Data call succeeded in this instance; lets the status check
@@ -325,7 +385,8 @@ async function route(url) {
     case 'advice': {
       const symbol = normalizeSymbol(url.searchParams.get('symbol'));
       if (!symbol) throw new HttpError(400, 'Pass a valid ?symbol=');
-      return json(200, await advice(symbol), 1800);
+      const a = await fullAdvice(symbol);
+      return json(200, a, a.trend ? 1800 : 0);
     }
     case 'ask':
       return askRoute(url);
@@ -380,9 +441,9 @@ async function askRoute(url) {
   try { q = await quote(symbol); } catch (err) {
     if (err.status === 404) return text(200, `Sorry, I couldn't find a stock called ${input.slice(0, 60)}.`);
   }
-  const a = await advice(symbol).catch(() => null);
+  const a = await fullAdvice(symbol).catch(() => null);
   const answer = formatAskAnswer({ symbol, quote: q, advice: a }, { detail: url.searchParams.get('detail') === '1' });
-  return text(200, answer, q && a ? 60 : 0);
+  return text(200, answer, q && a?.trend ? 60 : 0);
 }
 
 // How long the brief may spend waiting for Twelve Data slots (8 a minute) before
@@ -566,14 +627,25 @@ function mcpTools(listKey) {
 
     async get_advice({ stock }) {
       const { symbol } = await resolveStock(stock);
-      const a = await advice(symbol, { maxWaitMs: 20_000 });
+      const a = await fullAdvice(symbol, { maxWaitMs: 20_000 });
+      const f = a.fundamentals;
       const text = [
-        `${a.name} (${symbol}): ${a.label}.`,
-        ...a.reasons,
-        a.entry,
+        `${a.name} (${symbol}): ${a.overall.label} overall. ${a.overall.summary}`,
+        a.trend ? `Price trend: ${a.trend.label}.` : `Price trend: not available (${a.trendError}).`,
+        ...(a.trend?.reasons ?? []).map((r) => `- ${r}`),
+        ...(f?.parts ?? []).flatMap((p) => [`${p.title}: ${p.summary}`, ...p.details.map((d) => `- ${d}`)]),
+        ...(f?.headlines ?? []).map((h) => `- News: ${h.headline}${h.source ? ` (${h.source})` : ''}`),
+        f?.earningsSoon?.note,
+        a.trend?.entry,
         'This is a rule-based signal, not financial advice.',
       ].filter(Boolean).join('\n');
-      return { text, data: { symbol, name: a.name, verdict: a.verdict, label: a.label, reasons: a.reasons, entry: a.entry, metrics: a.metrics, source: a.source } };
+      return {
+        text,
+        data: {
+          symbol, name: a.name, overall: a.overall, trend: a.trend, trendError: a.trendError,
+          fundamentals: f && { parts: f.parts, nextEarnings: f.nextEarnings, earningsSoon: f.earningsSoon, headlines: f.headlines, source: f.source },
+        },
+      };
     },
 
     async get_price_history({ stock, range = '1M' }) {

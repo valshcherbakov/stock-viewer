@@ -58,9 +58,9 @@ describe('advice route (sample data)', () => {
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.symbol).toBe('AAPL');
-    expect(['buy', 'hold', 'sell']).toContain(body.verdict);
-    expect(body.reasons.length).toBeGreaterThan(1);
-    expect(body.source).toBe('sample');
+    expect(['buy', 'hold', 'sell']).toContain(body.overall.verdict);
+    expect(body.trend.reasons.length).toBeGreaterThan(1);
+    expect(body.trend.source).toBe('sample');
     expect(res.headers.get('cache-control')).toMatch(/s-maxage=1800/);
   });
 
