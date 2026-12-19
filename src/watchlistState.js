@@ -1,4 +1,22 @@
 export const DEFAULT = ['AAPL', 'MSFT', 'NVDA', 'TSLA', 'AMZN'];
+// Same alphabet as the server (no 0/O/1/I so codes are easy to type).
+export const SYNC_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/**
+ * The sync code in a one-tap setup link (https://site/#sync=ABCD-EFGH-JKLM-NPQR), or null.
+ * The code sits after # so the browser never sends it to the server or its logs.
+ */
+export function syncCodeFromLink(hash) {
+  const raw = new URLSearchParams(String(hash ?? '').replace(/^#/, '')).get('sync');
+  const plain = String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (plain.length !== 16 || [...plain].some((ch) => !SYNC_ALPHABET.includes(ch))) return null;
+  return plain.match(/.{4}/g).join('-');
+}
+
+/** The one-tap setup link for a code on this site. */
+export function setupLink(origin, code) {
+  return `${origin}/#sync=${code}`;
+}
 const VALID = /^[A-Z][A-Z0-9.-]{0,9}$/;
 
 /** "aapl, msft,,BAD!" -> ['AAPL', 'MSFT'] */

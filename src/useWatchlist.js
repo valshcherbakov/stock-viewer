@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchSyncedList, saveSyncedList } from './api.js';
-import { initialList, reconcile } from './watchlistState.js';
+import { SYNC_ALPHABET as ALPHABET, initialList, reconcile, setupLink, syncCodeFromLink } from './watchlistState.js';
 
 const KEY = 'stock-viewer:watchlist';
 const SYNC_KEY = 'stock-viewer:sync-code';
 const PULL_MS = 2 * 60_000;
-// Same alphabet as the server (no 0/O/1/I so codes are easy to type).
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const storage = {
   get(key) {
@@ -144,6 +142,36 @@ export function useWatchlist() {
     if (code && listChanged) push(code, marked.symbols);
   };
 
+  /** Join an existing code from another device; its saved list replaces this one. */
+  const join = async (raw) => {
+    const c = formatSyncCode(raw);
+    const plain = c.replace(/-/g, '');
+    if (plain.length < 16 || [...plain].some((ch) => !ALPHABET.includes(ch))) {
+      throw new Error('That isn’t a valid code. A sync code has 16 letters and numbers, like ABCD-EFGH-JKLM-NPQR (no 0, O, 1 or I).');
+    }
+    const remote = await fetchSyncedList(c);
+    if (!remote.symbols) throw new Error('No list is saved under that code. Check it and try again.');
+    storage.set(SYNC_KEY, c);
+    setState((s) => ({
+      symbols: remote.symbols,
+      selected: remote.symbols.includes(s.selected) ? s.selected : remote.symbols[0] ?? null,
+      updatedAt: remote.updatedAt,
+      dirty: false,
+    }));
+    setSync({ status: 'synced', error: null, at: Date.now() });
+    setCode(c);
+  };
+
+  // A one-tap setup link (#sync=CODE): join that code, then take the code out of the address bar.
+  const joinRef = useRef(join);
+  joinRef.current = join;
+  useEffect(() => {
+    const linked = syncCodeFromLink(window.location.hash);
+    if (!linked) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    joinRef.current(linked).catch((err) => setSync({ status: 'error', error: err.message, at: null }));
+  }, []);
+
   return {
     symbols: state.symbols,
     selected: state.selected,
@@ -165,24 +193,9 @@ export function useWatchlist() {
         push(c, stateRef.current.symbols).then(() => setCode(c));
       },
       /** Join an existing code from another device; its saved list replaces this one. */
-      join: async (raw) => {
-        const c = formatSyncCode(raw);
-        const plain = c.replace(/-/g, '');
-        if (plain.length < 16 || [...plain].some((ch) => !ALPHABET.includes(ch))) {
-          throw new Error('That isn’t a valid code. A sync code has 16 letters and numbers, like ABCD-EFGH-JKLM-NPQR (no 0, O, 1 or I).');
-        }
-        const remote = await fetchSyncedList(c);
-        if (!remote.symbols) throw new Error('No list is saved under that code. Check it and try again.');
-        storage.set(SYNC_KEY, c);
-        setState((s) => ({
-          symbols: remote.symbols,
-          selected: remote.symbols.includes(s.selected) ? s.selected : remote.symbols[0] ?? null,
-          updatedAt: remote.updatedAt,
-          dirty: false,
-        }));
-        setSync({ status: 'synced', error: null, at: Date.now() });
-        setCode(c);
-      },
+      join,
+      /** A link that sets up another browser with one tap (null when sync is off). */
+      link: code ? setupLink(window.location.origin, formatSyncCode(code)) : null,
       /** Stop syncing on this device; keeps the current list here. */
       leave: () => {
         storage.set(SYNC_KEY, null);

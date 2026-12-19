@@ -27,7 +27,7 @@ src/App.jsx           page layout, quote polling (60 s)
 src/components/       AddTicker, WatchlistTable (rows fetch their 1D sparkline), DetailPanel
 src/useFetch.js       fetch + interval refresh + retry after errors
 src/useWatchlist.js   watchlist and selection, saved in localStorage and the ?list= URL param, synced via /api/watchlist when a sync code is set: the server's copy always wins unless this device has an unsaved change (`reconcile` in src/watchlistState.js); the server stamps saves with its own clock, device clocks are never compared. Without sync, the device's saved list wins over ?list= and defaults
-src/components/SyncPanel.jsx  create / enter / turn off a sync code
+src/components/SyncPanel.jsx  create / enter / turn off a sync code; "Copy setup link" gives https://site/#sync=CODE, which joins that code in one tap (code after # never reaches the server) and is then removed from the address bar
 src/components/AdviserPanel.jsx  "Financial adviser" button: rule-based buy / hold / sell read from /api/advice (overall lean, then price trend, earnings, valuation, analysts, news)
 src/canonicalHost.js  production builds forward per-deployment *.vercel.app addresses to the main domain (where the list and sync code are saved); vite.config.js passes Vercel's build-time host names
 src/useTheme.js       light/dark theme (data-theme on <html>), saved in localStorage
