@@ -19,10 +19,11 @@ async function send(path, init) {
 }
 
 export const fetchSyncedList = (code) => send('/api/watchlist', { headers: { 'X-Sync-Code': code } });
-export const saveSyncedList = (code, symbols, updatedAt) =>
+/** Saves the list; the answer carries the server's time stamp for it. */
+export const saveSyncedList = (code, symbols) =>
   send('/api/watchlist', {
     method: 'PUT',
     headers: { 'X-Sync-Code': code, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ symbols, updatedAt }),
+    body: JSON.stringify({ symbols }),
   });
 export const fetchAdvice = (symbol) => get(`/api/advice?symbol=${encodeURIComponent(symbol)}`);

@@ -133,8 +133,12 @@ describe('watchlist sync', () => {
     });
 
     expect((await call('GET')).body).toEqual({ symbols: null, updatedAt: 0 });
-    const put = await call('PUT', { symbols: ['aapl', 'MSFT', 'bad symbol!', 'AAPL'], updatedAt: 123 });
-    expect(put.body).toEqual({ symbols: ['AAPL', 'MSFT'], updatedAt: 123 });
+    const before = Date.now();
+    // The device's time stamp is ignored: the server stamps saves with its own clock.
+    const put = await call('PUT', { symbols: ['aapl', 'MSFT', 'bad symbol!', 'AAPL'], updatedAt: 9_999_999_999_999 });
+    expect(put.body.symbols).toEqual(['AAPL', 'MSFT']);
+    expect(put.body.updatedAt).toBeGreaterThanOrEqual(before);
+    expect(put.body.updatedAt).toBeLessThanOrEqual(Date.now());
     // Same code typed differently on another device finds the same list.
     const other = await call('GET', null, { 'x-sync-code': 'abcd efgh jklm npqr' });
     expect(other.body.symbols).toEqual(['AAPL', 'MSFT']);

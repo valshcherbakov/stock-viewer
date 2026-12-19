@@ -90,8 +90,11 @@ async function watchlistRoute(request) {
     return json(200, raw ? JSON.parse(raw) : { symbols: null, updatedAt: 0 });
   }
   if (request.method === 'PUT') {
-    const saved = parseSavedWatchlist(await request.json().catch(() => null));
-    if (!saved) throw new HttpError(400, 'Body must be {"symbols":[...],"updatedAt":<ms>}');
+    const body = parseSavedWatchlist(await request.json().catch(() => null));
+    if (!body) throw new HttpError(400, 'Body must be {"symbols":[...]}');
+    // Stamp with the server's clock, never the device's: a phone or PC with a wrong clock
+    // must not make an old list look newer than one saved later (MCP saves stamp the same way).
+    const saved = { symbols: body.symbols, updatedAt: Date.now() };
     await redis(['SET', key, JSON.stringify(saved), 'EX', String(LIST_TTL_SECONDS)]);
     return json(200, saved);
   }
