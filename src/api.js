@@ -18,16 +18,12 @@ async function send(path, init) {
   return body;
 }
 
-/** Stands for the site's own list (SITE_SYNC_CODE on the server): requests carry no code. */
-export const SITE_LIST = 'site';
-const syncHeaders = (code) => (code === SITE_LIST ? {} : { 'X-Sync-Code': code });
-
-export const fetchSyncedList = (code) => send('/api/watchlist', { headers: syncHeaders(code) });
+export const fetchSyncedList = (code) => send('/api/watchlist', { headers: { 'X-Sync-Code': code } });
 /** Saves the list; the answer carries the server's time stamp for it. */
 export const saveSyncedList = (code, symbols) =>
   send('/api/watchlist', {
     method: 'PUT',
-    headers: { ...syncHeaders(code), 'Content-Type': 'application/json' },
+    headers: { 'X-Sync-Code': code, 'Content-Type': 'application/json' },
     body: JSON.stringify({ symbols }),
   });
 export const fetchAdvice = (symbol) => get(`/api/advice?symbol=${encodeURIComponent(symbol)}`);

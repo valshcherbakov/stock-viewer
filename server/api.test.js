@@ -106,20 +106,6 @@ describe('watchlist sync', () => {
     delete process.env.KV_REST_API_URL;
     delete process.env.KV_REST_API_TOKEN;
     delete process.env.SYNC_MEMORY_STORE;
-    delete process.env.SITE_SYNC_CODE;
-  });
-
-  it('uses SITE_SYNC_CODE when a browser sends no code, so every browser shares one list', async () => {
-    process.env.SYNC_MEMORY_STORE = '1';
-    expect((await get('/api/status')).body.siteList).toBe(false);
-    process.env.SITE_SYNC_CODE = 'STVW-XYZA-BCDE-FGHJ';
-    expect((await get('/api/status')).body.siteList).toBe(true);
-    await call('PUT', { symbols: ['VOO', 'SCHD'] }, { 'x-sync-code': 'stvw xyza bcde fghj' });
-    expect((await call('GET', null, {})).body.symbols).toEqual(['VOO', 'SCHD']);
-    await call('PUT', { symbols: ['VOO', 'SCHD', 'BND'] }, {});
-    expect((await call('GET', null, { 'x-sync-code': 'STVW-XYZA-BCDE-FGHJ' })).body.symbols).toEqual(['VOO', 'SCHD', 'BND']);
-    // A browser's own code still reaches its own list.
-    expect((await call('GET', null, { 'x-sync-code': 'ABCD-EFGH-JKLM-NPQR' })).body.symbols).not.toEqual(['VOO', 'SCHD', 'BND']);
   });
 
   it('says sync is not set up without a database', async () => {

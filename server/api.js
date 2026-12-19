@@ -45,10 +45,6 @@ const redisConfig = () => {
 };
 const memoryStore = new Map();
 const syncAvailable = () => Boolean(redisConfig()) || process.env.SYNC_MEMORY_STORE === '1';
-// SITE_SYNC_CODE (optional, Vercel env var): the sync code of the owner's list. When set,
-// /api/watchlist without an X-Sync-Code header uses it, so every browser shows that one
-// list with no code to enter. Anyone who can open the site can then see and change it.
-const siteSyncCode = () => (syncAvailable() ? normalizeSyncCode(process.env.SITE_SYNC_CODE) : null);
 
 async function redis(command) {
   const cfg = redisConfig();
@@ -86,8 +82,7 @@ const LIST_TTL_SECONDS = 400 * 24 * 3600; // a list unused for ~13 months is dro
 
 async function watchlistRoute(request) {
   if (!syncAvailable()) throw new HttpError(501, 'Sync is not set up: connect an Upstash Redis database in Vercel');
-  const header = request.headers.get('x-sync-code');
-  const code = header ? normalizeSyncCode(header) : siteSyncCode();
+  const code = normalizeSyncCode(request.headers.get('x-sync-code'));
   if (!code) throw new HttpError(400, 'Missing or invalid sync code');
   const key = await syncKey(code);
   if (request.method === 'GET') {
@@ -363,7 +358,6 @@ async function route(url) {
         history: tk ? 'twelvedata' : 'sample',
         providers: { finnhub: finnhubState, twelvedata: twelveState },
         sync: syncAvailable(),
-        siteList: Boolean(siteSyncCode()),
       });
     }
     case 'quotes': {

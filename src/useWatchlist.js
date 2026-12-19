@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SITE_LIST, fetchSyncedList, saveSyncedList } from './api.js';
+import { fetchSyncedList, saveSyncedList } from './api.js';
 import { initialList, reconcile } from './watchlistState.js';
 
 const KEY = 'stock-viewer:watchlist';
@@ -64,11 +64,8 @@ function saveLocal(state) {
  */
 export function useWatchlist() {
   const [state, setState] = useState(load);
-  const [ownCode, setCode] = useState(() => storage.get(SYNC_KEY));
-  // The site's own list (SITE_SYNC_CODE on the server), used when this browser has no code.
-  const [siteList, setSiteList] = useState(false);
-  const code = ownCode || (siteList ? SITE_LIST : null);
-  const [sync, setSync] = useState({ status: ownCode ? 'syncing' : 'off', error: null, at: null });
+  const [code, setCode] = useState(() => storage.get(SYNC_KEY));
+  const [sync, setSync] = useState({ status: code ? 'syncing' : 'off', error: null, at: null });
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -121,14 +118,6 @@ export function useWatchlist() {
     [push],
   );
 
-  // With no code of its own, check once whether the site has one list for every browser.
-  useEffect(() => {
-    if (ownCode || siteList) return;
-    fetchSyncedList(SITE_LIST)
-      .then(() => setSiteList(true))
-      .catch(() => {}); // 400 or 501: the site has no shared list, so sync stays off
-  }, [ownCode, siteList]);
-
   // While sync is on: pull now, every 2 minutes, and whenever the page comes back into view.
   useEffect(() => {
     if (!code) return undefined;
@@ -167,9 +156,7 @@ export function useWatchlist() {
       }),
     sync: {
       ...sync,
-      code: ownCode ? formatSyncCode(ownCode) : null,
-      /** True when this browser shows the site's one shared list without a code of its own. */
-      siteList: !ownCode && siteList,
+      code: code ? formatSyncCode(code) : null,
       /** Start syncing with a brand-new code; uploads this device's list. */
       create: () => {
         const c = newSyncCode();

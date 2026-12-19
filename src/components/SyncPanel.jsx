@@ -100,20 +100,6 @@ export default function SyncPanel({ sync, available, onClose }) {
             Turn off sync on this device
           </button>
         </>
-      ) : sync.siteList ? (
-        <>
-          <p className="muted">
-            This site keeps one list for every browser and device, so there is nothing to set up. Changes you make here
-            show up everywhere within about 2 minutes.
-          </p>
-          <p className={sync.status === 'error' ? 'error' : 'muted small'} role="status">
-            {sync.status === 'error'
-              ? `Couldn’t load the list: ${sync.error}. Will try again.`
-              : sync.at
-                ? `Up to date at ${time(sync.at)}.`
-                : 'Loading…'}
-          </p>
-        </>
       ) : (
         <div className="sync-options">
           <div className="sync-option">
