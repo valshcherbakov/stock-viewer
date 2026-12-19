@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT, initialList, parseList, parseStored, reconcile } from './watchlistState.js';
+import { DEFAULT, initialList, parseList, parseStored, reconcile, setupLink, syncCodeFromLink } from './watchlistState.js';
 
 const saved = (symbols, updatedAt = 1000, selected = symbols[0]) => JSON.stringify({ symbols, selected, updatedAt });
 
@@ -65,5 +65,25 @@ describe('reconcile', () => {
   it('does nothing when both already match', () => {
     expect(reconcile(local(['AAPL', 'MSFT'], 2000), { symbols: ['AAPL', 'MSFT'], updatedAt: 2000 })).toBe('same');
     expect(reconcile(local(['AAPL', 'MSFT'], 1000), { symbols: ['AAPL', 'MSFT'], updatedAt: 2000 })).toBe('take');
+  });
+});
+
+describe('setup link', () => {
+  it('reads the code after #sync=, in any case or spacing', () => {
+    expect(syncCodeFromLink('#sync=ABCD-EFGH-JKLM-NPQR')).toBe('ABCD-EFGH-JKLM-NPQR');
+    expect(syncCodeFromLink('#sync=abcdefghjklmnpqr')).toBe('ABCD-EFGH-JKLM-NPQR');
+  });
+
+  it('ignores a missing, short or mistyped code', () => {
+    expect(syncCodeFromLink('')).toBeNull();
+    expect(syncCodeFromLink('#sync=ABCD-EFGH')).toBeNull();
+    expect(syncCodeFromLink('#sync=ABCD-EFGH-JKLM-NPQ0')).toBeNull(); // 0 is never in a code
+    expect(syncCodeFromLink('#other=1')).toBeNull();
+  });
+
+  it('builds a link that reads back to the same code', () => {
+    const link = setupLink('https://stock-viewer-sage.vercel.app', 'ABCD-EFGH-JKLM-NPQR');
+    expect(link).toBe('https://stock-viewer-sage.vercel.app/#sync=ABCD-EFGH-JKLM-NPQR');
+    expect(syncCodeFromLink(new URL(link).hash)).toBe('ABCD-EFGH-JKLM-NPQR');
   });
 });

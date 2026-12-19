@@ -49,10 +49,11 @@ export default function SyncPanel({ sync, available, onClose }) {
     }
   }
 
-  async function copy() {
+  /** Copy the code or the setup link; `copied` names which one, for the button label. */
+  async function copy(what) {
     try {
-      await navigator.clipboard.writeText(sync.code);
-      setCopied(true);
+      await navigator.clipboard.writeText(what === 'link' ? sync.link : sync.code);
+      setCopied(what);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       /* clipboard blocked: the code is still on screen to copy by hand */
@@ -78,15 +79,20 @@ export default function SyncPanel({ sync, available, onClose }) {
       ) : sync.code ? (
         <>
           <p className="muted">
-            Enter this code on your other devices to keep the same list everywhere. Keep it private: anyone with it can
-            see and change your list.
+            To get this list on another browser or device, open your setup link there once (send it to yourself or
+            bookmark it), or type the code. Keep both private: anyone with them can see and change your list.
           </p>
           <div className="sync-code-row">
             <code className="sync-code">{sync.code}</code>
-            <button type="button" className="secondary" onClick={copy}>
-              {copied ? 'Copied' : 'Copy'}
+            <button type="button" className="secondary" onClick={() => copy('code')}>
+              {copied === 'code' ? 'Copied' : 'Copy'}
             </button>
           </div>
+          {sync.link && (
+            <button type="button" className="primary" onClick={() => copy('link')}>
+              {copied === 'link' ? 'Link copied' : 'Copy setup link'}
+            </button>
+          )}
           <p className={sync.status === 'error' ? 'error' : 'muted small'} role="status">
             {sync.status === 'error'
               ? `Couldn’t sync: ${sync.error}. Will try again.`
