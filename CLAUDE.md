@@ -63,7 +63,7 @@ Match the design in the [mockup](https://claude.ai/artifact/Xr4Y3HH5ShxecnkF8jB4
 - `vercel.json` sets framework `vite`, output `dist/`, the `/api` rewrite, a 300 s function limit (the warm-up waits for Twelve Data slots), and the weekday `/api/warm` cron (Hobby: once a day, ±59 min).
 - Connecting the GitHub repo in Vercel gives a preview deploy per PR and a production deploy on merge to `main`.
 - Set `FINNHUB_API_KEY` and `TWELVE_DATA_API_KEY` in Vercel → Project → Settings → Environment Variables.
-- Sync uses Upstash Redis from the Vercel Marketplace (`KV_REST_API_URL`/`KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL`/`_TOKEN`). Never log or store a sync code in plain text; it is the only secret protecting a list.
+- Sync uses Upstash Redis from the Vercel Marketplace (`KV_REST_API_URL`/`KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL`/`_TOKEN`). Never log or store a sync code in plain text; it is the only secret protecting a list. Optional `SITE_SYNC_CODE` (the owner's sync code): `/api/watchlist` with no `X-Sync-Code` header uses that list, so every browser shows it with no code to enter (anyone with the site address can see and change it; the user chose this convenience).
 - Production deploys (`vercel --prod`) need the user's explicit OK; see `.claude/skills/deploy/SKILL.md`.
 - Cache and rate limiter are in memory per function instance, so limits are best-effort on Vercel.
 
